@@ -1,0 +1,33 @@
+name: windows-ps51-test
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Diagnostics (Windows PowerShell 5.1)
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File windows\diagnostics.ps1 -Target 127.0.0.1 -Port 1
+      - name: Two-node chat (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $PSVersionTable.PSVersion
+          $env:LANCHAT_PASS = 'secret'
+          $w = "$PWD\windows"
+          Set-Content "$env:TEMP\a.txt" "!sleep 10`n/chats`n/open 1`nreply from alice`n!sleep 4`n/quit" -Encoding ASCII
+          Set-Content "$env:TEMP\b.txt" "!sleep 6`n/peers`n/chat alice`nhello from bob`n!sleep 8`n/whoami`n/quit" -Encoding ASCII
+          $a = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$w\chat.ps1`" -Name alice -ProfileDir `"$env:TEMP\pa`" -Port 47801 -ScriptFile `"$env:TEMP\a.txt`"" -RedirectStandardOutput "$env:TEMP\a.log" -RedirectStandardError "$env:TEMP\a.err" -PassThru
+          $b = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$w\chat.ps1`" -Name bob -ProfileDir `"$env:TEMP\pb`" -Port 47802 -Connect 127.0.0.1:47801 -ScriptFile `"$env:TEMP\b.txt`"" -RedirectStandardOutput "$env:TEMP\b.log" -RedirectStandardError "$env:TEMP\b.err" -PassThru
+          $a.WaitForExit(90000) | Out-Null; $b.WaitForExit(90000) | Out-Null
+          foreach ($f in 'a.log','a.err','b.log','b.err') { "----- $f"; Get-Content "$env:TEMP\$f" }
+          $al = Get-Content "$env:TEMP\a.log" -Raw; $bl = Get-Content "$env:TEMP\b.log" -Raw
+          if ($al -notmatch 'bob: hello from bob' -or $bl -notmatch 'alice: reply from alice') { throw 'chat test failed' }
+          if ((Get-Content "$env:TEMP\a.err" -Raw) -or (Get-Content "$env:TEMP\b.err" -Raw)) { throw 'errors on stderr' }
+      - name: In-memory launch (bypasses execution policy files)
+        shell: cmd
+        run: |
+          set LANCHAT_PASS=secret
+          echo /whoami> %TEMP%\c.txt
+          echo /quit>> %TEMP%\c.txt
+          cd windows
+          powershell -NoProfile -Command "& ([scriptblock]::Create([IO.File]::ReadAllText('chat.ps1'))) -Name carol -ProfileDir $env:TEMP\pc -NoListen -ScriptFile $env:TEMP\c.txt"
