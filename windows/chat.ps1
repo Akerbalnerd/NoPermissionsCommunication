@@ -954,7 +954,7 @@ function On-Input([string]$line) {
     $line = $line.Trim()
     if (-not $line) { return }
     if ($line.StartsWith('/')) {
-        $parts = $line.Substring(1).Split(@(' '), 2)
+        $parts = $line.Substring(1).Split([char[]]@(' '), 2)
         $cmd = $parts[0].ToLowerInvariant()
         $rest = ''
         if ($parts.Count -gt 1) { $rest = $parts[1].Trim() }

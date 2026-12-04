@@ -14,8 +14,8 @@ jobs:
           $PSVersionTable.PSVersion
           $env:LANCHAT_PASS = 'secret'
           $w = "$PWD\windows"
-          Set-Content "$env:TEMP\a.txt" "!sleep 10`n/chats`n/open 1`nreply from alice`n!sleep 4`n/quit" -Encoding ASCII
-          Set-Content "$env:TEMP\b.txt" "!sleep 6`n/peers`n/chat alice`nhello from bob`n!sleep 8`n/whoami`n/quit" -Encoding ASCII
+          Set-Content "$env:TEMP\a.txt" "!sleep 10`n/chats`n/open 1`nreply from alice`n/rename Team`n/history 5`n/export $env:TEMP\\x.dat`n/export $env:TEMP\\x.txt plain`n!sleep 4`n/help`n/quit" -Encoding ASCII
+          Set-Content "$env:TEMP\b.txt" "!sleep 6`n/peers`n/chat alice`nhello from bob`n!sleep 8`n/whoami`n/chats`n/close`n/leave`n/quit" -Encoding ASCII
           $a = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$w\chat.ps1`" -Name alice -ProfileDir `"$env:TEMP\pa`" -Port 47801 -ScriptFile `"$env:TEMP\a.txt`"" -RedirectStandardOutput "$env:TEMP\a.log" -RedirectStandardError "$env:TEMP\a.err" -PassThru
           $b = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$w\chat.ps1`" -Name bob -ProfileDir `"$env:TEMP\pb`" -Port 47802 -Connect 127.0.0.1:47801 -ScriptFile `"$env:TEMP\b.txt`"" -RedirectStandardOutput "$env:TEMP\b.log" -RedirectStandardError "$env:TEMP\b.err" -PassThru
           $a.WaitForExit(90000) | Out-Null; $b.WaitForExit(90000) | Out-Null
@@ -30,4 +30,10 @@ jobs:
           echo /whoami> %TEMP%\c.txt
           echo /quit>> %TEMP%\c.txt
           cd windows
+          powershell -NoProfile -Command "& ([scriptblock]::Create([IO.File]::ReadAllText('chat.ps1'))) -Name carol -ProfileDir $env:TEMP\pa -NoListen -ScriptFile $env:TEMP\c.txt"
+          echo /import %TEMP%\x.dat> %TEMP%\c.txt
+          echo /chats>> %TEMP%\c.txt
+          echo /open 1>> %TEMP%\c.txt
+          echo /quit>> %TEMP%\c.txt
+          type %TEMP%\x.txt
           powershell -NoProfile -Command "& ([scriptblock]::Create([IO.File]::ReadAllText('chat.ps1'))) -Name carol -ProfileDir $env:TEMP\pc -NoListen -ScriptFile $env:TEMP\c.txt"
