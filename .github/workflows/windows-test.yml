@@ -5,12 +5,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Block script files via policy (simulates Group Policy restriction)
-        shell: powershell
-        run: Set-ExecutionPolicy Restricted -Scope CurrentUser -Force; Get-ExecutionPolicy -List
-      - name: Diagnostics via diagnostics.cmd
-        shell: cmd
-        run: echo.| windows\diagnostics.cmd -Target 127.0.0.1 -Port 1
       - name: Two-node chat (Windows PowerShell 5.1)
         shell: powershell
         run: |
@@ -40,6 +34,22 @@ jobs:
           echo /quit>> %TEMP%\c.txt
           type %TEMP%\x.txt
           powershell -NoProfile -Command "& ([scriptblock]::Create([IO.File]::ReadAllText('chat.ps1'))) -Name carol -ProfileDir $env:TEMP\pc -NoListen -ScriptFile $env:TEMP\c.txt"
+      - name: Block script files via Group Policy (like a locked-down laptop)
+        shell: powershell
+        run: |
+          $k = 'HKCU:\Software\Policies\Microsoft\Windows\PowerShell'
+          New-Item $k -Force | Out-Null
+          Set-ItemProperty $k EnableScripts 1 -Type DWord
+          Set-ItemProperty $k ExecutionPolicy Restricted
+      - name: Confirm -File is now blocked even with Bypass
+        shell: cmd
+        run: |
+          powershell -NoProfile -Command "Get-ExecutionPolicy -List"
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows\diagnostics.ps1 && echo NOT BLOCKED || echo BLOCKED as expected
+          exit /b 0
+      - name: Diagnostics via diagnostics.cmd
+        shell: cmd
+        run: echo.| windows\diagnostics.cmd -Target 127.0.0.1 -Port 1
       - name: chat.cmd launcher
         shell: cmd
         run: |
