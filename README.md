@@ -31,6 +31,29 @@ If Windows Firewall shows a prompt and you have no admin rights, press **Cancel*
 
 History is stored in `%APPDATA%\LanChat`. If that folder isn't writable, use `chat.cmd -ProfileDir C:\some\writable\folder`.
 
+### Windows with a window instead of a terminal (HTML page)
+
+A plain `.html` file opened in a browser can't do this on its own: browsers don't let web pages open the network sockets needed to find other devices and connect to them. So the HTML page is a front end for the same PowerShell engine. PowerShell runs a tiny web server on `127.0.0.1` (this computer only, never visible on the network) and the page talks to it. The chat itself and the protocol are unchanged, so the page chats with Windows terminal users and Mac users.
+
+Two ways to open it, both from the `windows` folder:
+
+- **`LanChat.hta`**: double-click it. It opens its own window (no console, no browser). It uses `mshta.exe`, built into Windows, and the old Internet Explorer engine. Some IT departments block `mshta`; if nothing happens, or you see an error, use the next option.
+- **`chat-web.cmd`**: double-click it. It starts LanChat and opens the chat page in your normal browser (Edge or Chrome). Keep its console window open while chatting; closing it stops LanChat. If the browser doesn't open, copy the `http://127.0.0.1:...` address it prints into the browser.
+
+If `.cmd` files are blocked too, paste these lines into PowerShell:
+
+```
+cd "$HOME\Downloads\NoPermissionsCommunication-main\windows"
+& ([scriptblock]::Create((Get-Content .\chat.ps1 -Raw))) -Web
+```
+
+On the page:
+- Enter your username and the shared passphrase.
+- Tick devices under **Devices on this network** and press **Start chat** (tick several for a group chat).
+- Click a chat on the left to open it, and type at the bottom.
+- The grey box shows status messages. You can type any `/command` there as well.
+- **Quit LanChat** stops it. Closing the browser tab also stops it, after about 3 minutes.
+
 ## macOS
 
 ```
@@ -107,6 +130,9 @@ Run these in order and note the output. Steps 1 and 2 need only the laptop.
 8. **Backup.**
    - On the laptop, `/open 1`, then `/export backup.dat` (saved in the folder you started from).
    - Copy the file to the Mac and `/import` it there.
+9. **HTML page.**
+   - Double-click `LanChat.hta`. Does a LanChat window appear with the username/passphrase form? If it shows an error or nothing happens, tell me what you see.
+   - Then try `chat-web.cmd`. Does the page open in your browser, and can you chat with the Mac from it?
 
 ## Tested
 

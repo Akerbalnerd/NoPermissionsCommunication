@@ -57,3 +57,59 @@ jobs:
           echo /whoami> %TEMP%\d.txt
           echo /quit>> %TEMP%\d.txt
           echo.| windows\chat.cmd -Name dan -ProfileDir %TEMP%\pd -NoListen -ScriptFile %TEMP%\d.txt
+      - name: Web page mode via chat-web.cmd (scripts still blocked)
+        shell: powershell
+        run: |
+          $env:LANCHAT_PASS = ''
+          Set-Content "$env:TEMP\e.txt" "!sleep 25`n/chats`n/open 1`nhello web, from erin`n!sleep 6`n/quit" -Encoding ASCII
+          $web = Start-Process cmd -ArgumentList "/c windows\chat-web.cmd -NoBrowser -WebPort 47890 -ProfileDir $env:TEMP\pw -Port 47811" -RedirectStandardOutput "$env:TEMP\w.log" -RedirectStandardError "$env:TEMP\w.err" -PassThru
+          $env:LANCHAT_PASS = 'secret'
+          $peer = Start-Process cmd -ArgumentList "/c windows\chat.cmd -Name erin -ProfileDir $env:TEMP\pe -Port 47812 -Connect 127.0.0.1:47811 -ScriptFile $env:TEMP\e.txt" -RedirectStandardOutput "$env:TEMP\e.log" -RedirectStandardError "$env:TEMP\e.err" -PassThru
+          $u = 'http://127.0.0.1:47890'
+          for ($i = 0; $i -lt 40; $i++) { try { if ((Invoke-WebRequest "$u/ping" -UseBasicParsing -TimeoutSec 2).Content -eq 'lanchat') { break } } catch { Start-Sleep -Milliseconds 500 } }
+          $page = (Invoke-WebRequest "$u/" -UseBasicParsing).Content
+          if ($page -notmatch "TOKEN = '([0-9a-f]+)'") { throw 'no token in page' }
+          $h = @{ 'X-Token' = $Matches[1] }
+          (Invoke-WebRequest "$u/api/state" -Headers $h -UseBasicParsing).Content
+          $bad = (Invoke-WebRequest "$u/api/setup" -Method Post -Headers $h -Body '{"name":"webby","pass":"secret"}' -UseBasicParsing).Content
+          $bad
+          if ($bad -notmatch '"ok":true') { throw 'setup failed' }
+          $peerId = $null
+          for ($i = 0; $i -lt 30 -and -not $peerId; $i++) {
+            Start-Sleep -Milliseconds 500
+            $st = (Invoke-WebRequest "$u/api/state" -Headers $h -UseBasicParsing).Content
+            if ($st -match '"peers":\[\{"id":"([0-9a-f]{32})"') { $peerId = $Matches[1] }
+          }
+          if (-not $peerId) { throw "peer not found: $st" }
+          Invoke-WebRequest "$u/api/input" -Method Post -Headers $h -Body "/chat $peerId" -UseBasicParsing | Out-Null
+          Invoke-WebRequest "$u/api/input" -Method Post -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes("hi erin from the web page")) -UseBasicParsing | Out-Null
+          $peer.WaitForExit(60000) | Out-Null
+          $st = (Invoke-WebRequest "$u/api/state" -Headers $h -UseBasicParsing).Content
+          $st
+          Invoke-WebRequest "$u/api/quit" -Method Post -Headers $h -UseBasicParsing | Out-Null
+          $web.WaitForExit(20000) | Out-Null
+          foreach ($f in 'w.log','w.err','e.log','e.err') { "----- $f"; Get-Content "$env:TEMP\$f" }
+          if ((Get-Content "$env:TEMP\e.log" -Raw) -notmatch 'webby: hi erin from the web page') { throw 'peer did not get web message' }
+          if ($st -notmatch 'hello web, from erin') { throw 'web did not get peer message' }
+          if (-not $web.HasExited) { throw 'web mode did not quit' }
+      - name: LanChat.hta (mshta) starts and serves the page
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $env:LANCHAT_PASS = ''
+          $p = Start-Process mshta.exe -ArgumentList "`"$PWD\windows\LanChat.hta`"" -PassThru
+          $found = $null
+          for ($t = 0; $t -lt 30 -and -not $found; $t++) {
+            Start-Sleep 1
+            foreach ($port in 47880..47979) {
+              $c = New-Object Net.Sockets.TcpClient
+              try { $c.Connect('127.0.0.1', $port); $found = $port } catch {} finally { $c.Close() }
+              if ($found) { break }
+            }
+          }
+          if (-not $found) { throw 'HTA did not start LanChat' }
+          "LanChat started by the HTA on port $found"
+          $page = (Invoke-WebRequest "http://127.0.0.1:$found/" -UseBasicParsing).Content
+          if ($page -notmatch "TOKEN = '([0-9a-f]+)'") { throw 'no token' }
+          Invoke-WebRequest "http://127.0.0.1:$found/api/quit" -Method Post -Headers @{ 'X-Token' = $Matches[1] } -UseBasicParsing | Out-Null
+          Stop-Process -Id $p.Id -ErrorAction SilentlyContinue

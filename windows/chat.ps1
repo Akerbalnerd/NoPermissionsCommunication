@@ -3,9 +3,10 @@
   Works with Windows PowerShell 5.1 (no admin rights needed) and PowerShell 7+.
   Interoperable with the macOS build; the wire format is described in ../protocol.md.
 
-  Usage:  chat.cmd            (or: powershell -NoProfile -ExecutionPolicy Bypass -File chat.ps1)
+  Usage:  chat.cmd  (terminal)   chat-web.cmd / LanChat.hta  (HTML page UI)
   Options: -Name <n> -ProfileDir <dir> -Port <tcp> -UdpPort <udp> -NoListen -Connect <ip[:port]>
            -ScriptFile <file>  (automated testing: one input line per line, "!sleep <seconds>" pauses)
+           -Web [-WebPort <port>] [-NoBrowser]  use a web page (http://127.0.0.1 only) instead of the console
   Env:     LANCHAT_PASS = shared passphrase (skips the prompt)
 #>
 [CmdletBinding()]
@@ -16,7 +17,10 @@ param(
     [int]$UdpPort = 47800,
     [switch]$NoListen,
     [string[]]$Connect = @(),
-    [string]$ScriptFile
+    [string]$ScriptFile,
+    [switch]$Web,
+    [int]$WebPort = 0,
+    [switch]$NoBrowser
 )
 
 $ErrorActionPreference = 'Continue'
@@ -50,6 +54,9 @@ $G = @{
     InStream = $null; InTask = $null; InBuf = (New-Object byte[] 4096)
     InAcc = (New-Object IO.MemoryStream); InEof = $false; InQueue = (New-Object Collections.Queue)
     ScriptLines = @(); ScriptIdx = 0; ScriptWait = 0
+    WebOn = $false; Web = $null; WebPort = 0; WebToken = ''; WebConns = (New-Object Collections.ArrayList)
+    WebLog = (New-Object Collections.ArrayList); WebSeq = 0; WebSeen = $false; WebLastPoll = 0
+    SetupDone = $false; SavedName = ''; HasHistory = $false
 }
 
 # ------------------------------------------------------------------ helpers
@@ -372,6 +379,11 @@ function Draw-Input {
     [Console]::Write($p + $buf)
 }
 function Out-Line([string]$s) {
+    if ($G.WebOn) {
+        $G.WebSeq++
+        $null = $G.WebLog.Add(@{ seq = $G.WebSeq; text = $s })
+        if ($G.WebLog.Count -gt 500) { $G.WebLog.RemoveRange(0, $G.WebLog.Count - 500) }
+    }
     if ($G.Tty) {
         Clear-InputLine
         [Console]::Write(($s -replace "`r?`n", "`r`n") + "`r`n")
@@ -380,6 +392,12 @@ function Out-Line([string]$s) {
         [Console]::Out.WriteLine($s)
         [Console]::Out.Flush()
     }
+}
+# Chat messages: the web page shows these from the chat itself, so keep them out of its notice log.
+function Out-Msg([string]$s) {
+    $w = $G.WebOn
+    $G.WebOn = $false
+    try { Out-Line $s } finally { $G.WebOn = $w }
 }
 function Set-Prompt {
     $c = $null
@@ -802,7 +820,7 @@ function Chat-Label([string]$id) {
 }
 
 function Show-NewMsg([string]$chatId, $m) {
-    if ($G.Current -eq $chatId) { Out-Line (Fmt-Msg $m) }
+    if ($G.Current -eq $chatId) { Out-Msg (Fmt-Msg $m) }
     else {
         $c = $G.Chats[$chatId]
         if ($null -ne $c) { $c.unread++ }
@@ -941,7 +959,7 @@ function On-SyncData($v, [string]$fname) {
     $G.Dirty = $true
     if ($G.Current -eq $chatId) {
         Out-Line "* synced $($new.Count) message(s) from ${fname}:"
-        foreach ($m in $new) { Out-Line (Fmt-Msg $m) }
+        foreach ($m in $new) { Out-Msg (Fmt-Msg $m) }
     } else {
         $c.unread += $new.Count
         Out-Line "* $($new.Count) new message(s) in '$($c.name)' (synced from $fname)"
@@ -1030,7 +1048,8 @@ function Resolve-Peers([string]$argStr) {
         if (-not $tok) { continue }
         $id = $null
         $n = 0
-        if ([int]::TryParse($tok, [ref]$n)) {
+        if ($G.Peers.ContainsKey($tok)) { $id = $tok }
+        elseif ([int]::TryParse($tok, [ref]$n)) {
             if ($n -ge 1 -and $n -le $G.PeerList.Count) { $id = $G.PeerList[$n - 1] }
         } else {
             $online = Online-Peers
@@ -1172,6 +1191,7 @@ function Cmd-Open([string]$argStr) {
         $cand = $G.ChatList[$n - 1]
         if ($G.Chats.ContainsKey($cand)) { $id = $cand }
     }
+    if (-not $id -and $G.Chats.ContainsKey($argStr)) { $id = $argStr }
     if (-not $id -and $argStr) {
         $lower = $argStr.ToLowerInvariant()
         foreach ($c in $G.Chats.Values) { if ($c.name.ToLowerInvariant().Contains($lower)) { $id = $c.id; break } }
@@ -1185,7 +1205,7 @@ function Open-Chat([string]$id) {
     $c = $G.Chats[$id]
     if ($null -ne $c) { $c.unread = 0 }
     Set-Prompt
-    Out-Line "--- $(Chat-Label $id) ---"
+    Out-Msg "--- $(Chat-Label $id) ---"
     Show-History 20
 }
 
@@ -1193,10 +1213,10 @@ function Show-History([int]$n) {
     if (-not $G.Current) { return }
     $c = $G.Chats[$G.Current]
     if ($null -eq $c) { return }
-    if ($c.msgs.Count -eq 0) { Out-Line '(no messages yet)'; return }
+    if ($c.msgs.Count -eq 0) { Out-Msg '(no messages yet)'; return }
     $start = [Math]::Max(0, $c.msgs.Count - $n)
     $lines = for ($i = $start; $i -lt $c.msgs.Count; $i++) { Fmt-Msg $c.msgs[$i] }
-    Out-Line (@($lines) -join "`n")
+    Out-Msg (@($lines) -join "`n")
 }
 
 function Cmd-History([string]$argStr) {
@@ -1214,7 +1234,7 @@ function Send-Text([string]$text) {
     $m = [ordered]@{ id = (RandHex 16); 'from' = $G.MyId; name = $G.MyName; ts = (NowMs); text = $text }
     $null = Chat-Insert $c $m
     $G.Dirty = $true
-    Out-Line (Fmt-Msg $m)
+    Out-Msg (Fmt-Msg $m)
     $others = @($c.members | Where-Object { $_.id -ne $G.MyId } | ForEach-Object { $_.id })
     $anyOnline = $false
     foreach ($o in $others) {
@@ -1495,6 +1515,552 @@ function Tick {
     }
 }
 
+# ------------------------------------------------------------------ web mode (local page on 127.0.0.1)
+
+function Clean-Name([string]$n) {
+    $n = (-join ($n.ToCharArray() | Where-Object { -not [char]::IsControl($_) })).Trim()
+    if ($n.Length -gt 32) { $n = $n.Substring(0, 32) }
+    return $n
+}
+
+# Sets the keys from the passphrase and loads saved history. $false = passphrase doesn't unlock it.
+function Unlock-History([string]$pass) {
+    Set-Keys (Derive-Key $pass)
+    if (-not [IO.File]::Exists($histPath)) { return $true }
+    $v = $null
+    $pt = Open-Sealed ([IO.File]::ReadAllText($histPath))
+    if ($null -ne $pt) { $v = Parse-Json ($UTF8.GetString($pt)) }
+    if ($null -eq $v) { return $false }
+    $parsed = Store-Parse $v
+    $null = Store-Merge $parsed.chats
+    $G.Left = $parsed.left
+    return $true
+}
+
+function Start-Web {
+    $ports = @(47880..47899)
+    if ($WebPort -gt 0) { $ports = @($WebPort) }
+    foreach ($p in $ports) {
+        try {
+            $l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), $p
+            $l.Start()
+            $G.Web = $l
+            $G.WebPort = $p
+            break
+        } catch {}
+    }
+    if ($null -eq $G.Web) { Write-Host "Can't open a local port for the web page (tried $($ports -join ', '))."; exit 1 }
+    $G.WebToken = RandHex 16
+    $G.WebOn = $true
+}
+
+function Web-ParseReq([IO.MemoryStream]$ms) {
+    $b = $ms.ToArray()
+    $h = $ASCII.GetString($b)
+    $i = $h.IndexOf("`r`n`r`n")
+    if ($i -lt 0) { return $null }
+    $lines = $h.Substring(0, $i) -split "`r`n"
+    $first = $lines[0].Split([char[]]@(' '))
+    if ($first.Count -lt 2) { return @{ method = ''; target = ''; h = @{}; body = '' } }
+    $hdr = @{}
+    for ($j = 1; $j -lt $lines.Count; $j++) {
+        $k = $lines[$j].IndexOf(':')
+        if ($k -gt 0) { $hdr[$lines[$j].Substring(0, $k).Trim().ToLowerInvariant()] = $lines[$j].Substring($k + 1).Trim() }
+    }
+    $len = 0
+    $null = [int]::TryParse([string]$hdr['content-length'], [ref]$len)
+    if ($b.Length -lt $i + 4 + $len) { return $null }
+    return @{ method = $first[0]; target = $first[1]; h = $hdr; body = $UTF8.GetString($b, $i + 4, $len) }
+}
+
+function Web-Send($w, [int]$code, [string]$ctype, [string]$body) {
+    $reason = 'OK'
+    if ($code -eq 403) { $reason = 'Forbidden' } elseif ($code -eq 404) { $reason = 'Not Found' } elseif ($code -ne 200) { $reason = 'Error' }
+    $bytes = $UTF8.GetBytes($body)
+    $head = $ASCII.GetBytes("HTTP/1.1 $code $reason`r`nContent-Type: $ctype`r`nContent-Length: $($bytes.Length)`r`nCache-Control: no-store`r`nX-Content-Type-Options: nosniff`r`nX-UA-Compatible: IE=edge`r`nConnection: close`r`n`r`n")
+    $w.s.Write($head, 0, $head.Length)
+    $w.s.Write($bytes, 0, $bytes.Length)
+    $w.s.Flush()
+}
+
+function Web-Query([string]$q) {
+    $r = @{}
+    foreach ($kv in $q.Split([char[]]@('&'))) {
+        $k = $kv.IndexOf('=')
+        if ($k -gt 0) { try { $r[$kv.Substring(0, $k)] = [Uri]::UnescapeDataString($kv.Substring($k + 1).Replace('+', ' ')) } catch {} }
+    }
+    return $r
+}
+
+function JB([bool]$b) { if ($b) { return 'true' } else { return 'false' } }
+
+function Web-State([string]$q) {
+    $qs = Web-Query $q
+    if (-not $G.SetupDone) {
+        return '{"setup":true,"name":' + (JStr $G.SavedName) + ',"hasHistory":' + (JB $G.HasHistory) + '}'
+    }
+    $since = [long]0
+    $null = [long]::TryParse([string]$qs['seq'], [ref]$since)
+    if ($since -gt $G.WebSeq) { $since = 0 }
+    $logs = New-Object Collections.ArrayList
+    foreach ($e in $G.WebLog) { if ($e.seq -gt $since) { $null = $logs.Add((JStr $e.text)) } }
+
+    $linked = Linked-Set
+    $peers = New-Object Collections.ArrayList
+    foreach ($id in (Online-Peers)) {
+        $p = $G.Peers[$id]
+        if ($linked.ContainsKey($id)) { $st = "connected, $($p.ip)" }
+        elseif ($p.reachable) { $st = 'via relay' }
+        else { $st = "found at $($p.ip), connecting..." }
+        $null = $peers.Add('{"id":' + (JStr $id) + ',"name":' + (JStr $p.name) + ',"status":' + (JStr $st) + ',"ok":' + (JB $p.reachable) + '}')
+    }
+
+    Refresh-ChatList
+    $chats = New-Object Collections.ArrayList
+    foreach ($cid in $G.ChatList) {
+        $c = $G.Chats[$cid]
+        $others = @($c.members | Where-Object { $_.id -ne $G.MyId })
+        $online = @($others | Where-Object { Is-Reachable $_.id }).Count
+        $mem = @($others | ForEach-Object { JStr ([string]$_.name) }) -join ','
+        $null = $chats.Add('{"id":' + (JStr $cid) + ',"name":' + (JStr $c.name) + ',"unread":' + [int]$c.unread + ',"others":' + $others.Count + ',"online":' + $online + ',"count":' + $c.msgs.Count + ',"members":[' + $mem + ']}')
+    }
+
+    $cur = ''
+    $msgs = 'null'
+    $ver = ''
+    if ($G.Current -and $G.Chats.ContainsKey($G.Current)) {
+        $cur = $G.Current
+        $c = $G.Chats[$cur]
+        if ($c.msgs.Count -gt 0) { $ver = "$cur/$($c.msgs.Count)/$($c.msgs[$c.msgs.Count - 1].id)" } else { $ver = "$cur/0" }
+        $c.unread = 0
+        if ([string]$qs['ver'] -ne $ver) {
+            $start = [Math]::Max(0, $c.msgs.Count - 300)
+            $ms = for ($i = $start; $i -lt $c.msgs.Count; $i++) {
+                $m = $c.msgs[$i]
+                '{"name":' + (JStr $m.name) + ',"me":' + (JB ($m.from -eq $G.MyId)) + ',"t":' + (JStr (Fmt-Time $m.ts)) + ',"text":' + (JStr $m.text) + '}'
+            }
+            $msgs = '[' + (@($ms) -join ',') + ']'
+        }
+    }
+    $ips = @((Local-IPs) | ForEach-Object { JStr ([string]$_) }) -join ','
+    return '{"setup":false,"me":' + (JStr $G.MyName) + ',"ips":[' + $ips + '],"seq":' + $G.WebSeq + ',"log":[' + ($logs -join ',') + '],"peers":[' + ($peers -join ',') + '],"chats":[' + ($chats -join ',') + '],"current":' + (JStr $cur) + ',"ver":' + (JStr $ver) + ',"msgs":' + $msgs + '}'
+}
+
+function Web-Setup([string]$body) {
+    if ($G.SetupDone) { return '{"ok":true}' }
+    $v = Parse-Json $body
+    $nm = Clean-Name (Fs $v 'name')
+    if (-not $nm) { $nm = $G.SavedName }
+    if (-not $nm) { return '{"ok":false,"error":"Please enter a username."}' }
+    $pass = Fs $v 'pass'
+    if (-not $pass) { return '{"ok":false,"error":"Please enter the shared passphrase."}' }
+    if (-not (Unlock-History $pass)) {
+        if ((Fs $v 'reset') -ne '1') {
+            return '{"ok":false,"canReset":true,"error":"That passphrase does not unlock your saved history on this computer."}'
+        }
+        try { Move-Item -LiteralPath $histPath -Destination "$histPath.bak" -Force -ErrorAction Stop } catch {
+            return '{"ok":false,"error":' + (JStr "Could not move the old history aside: $($_.Exception.Message)") + '}'
+        }
+    }
+    $G.MyName = $nm
+    $G.SetupDone = $true
+    return '{"ok":true}'
+}
+
+function Web-Handle($w, $req) {
+    $hostHdr = [string]$req.h['host']
+    if ($hostHdr -ne "127.0.0.1:$($G.WebPort)" -and $hostHdr -ne "localhost:$($G.WebPort)") { Web-Send $w 403 'text/plain' 'Forbidden'; return }
+    $path = [string]$req.target
+    $q = ''
+    $qi = $path.IndexOf('?')
+    if ($qi -ge 0) { $q = $path.Substring($qi + 1); $path = $path.Substring(0, $qi) }
+    if ($path -eq '/ping') { Web-Send $w 200 'text/plain' 'lanchat'; return }
+    if ($req.method -eq 'GET' -and ($path -eq '/' -or $path -eq '/index.html')) {
+        Web-Send $w 200 'text/html; charset=utf-8' ($WEB_HTML.Replace('__TOKEN__', $G.WebToken))
+        return
+    }
+    if ([string]$req.h['x-token'] -ne $G.WebToken) { Web-Send $w 403 'text/plain' 'Forbidden'; return }
+    $G.WebSeen = $true
+    $G.WebLastPoll = Mono
+    $json = 'application/json; charset=utf-8'
+    if ($path -eq '/api/state') { Web-Send $w 200 $json (Web-State $q) }
+    elseif ($path -eq '/api/setup' -and $req.method -eq 'POST') { Web-Send $w 200 $json (Web-Setup $req.body) }
+    elseif ($path -eq '/api/input' -and $req.method -eq 'POST') {
+        if ($G.SetupDone) { foreach ($l in ($req.body -split "`r?`n")) { if (-not $G.Quit) { On-Input $l } } }
+        Web-Send $w 200 $json '{"ok":true}'
+    }
+    elseif ($path -eq '/api/quit' -and $req.method -eq 'POST') { $G.Quit = $true; Web-Send $w 200 $json '{"ok":true}' }
+    else { Web-Send $w 404 'text/plain' 'Not found' }
+}
+
+function Poll-Web {
+    $did = $false
+    try {
+        while ($G.Web.Pending()) {
+            $cl = $G.Web.AcceptTcpClient()
+            $null = $G.WebConns.Add(@{ c = $cl; s = $cl.GetStream(); buf = (New-Object IO.MemoryStream); t = (Mono) })
+            $did = $true
+        }
+    } catch {}
+    foreach ($w in @($G.WebConns)) {
+        $done = $false
+        try {
+            while ($w.c.Available -gt 0) {
+                $n = $w.s.Read($G.RBuf, 0, [Math]::Min($G.RBuf.Length, $w.c.Available))
+                if ($n -le 0) { break }
+                $w.buf.Write($G.RBuf, 0, $n)
+                $did = $true
+            }
+            $req = $null
+            if ($w.buf.Length -gt 0) { $req = Web-ParseReq $w.buf }
+            if ($null -ne $req) { Web-Handle $w $req; $done = $true }
+            elseif ((Mono) - $w.t -gt 15000 -or $w.buf.Length -gt 1MB) { $done = $true }
+        } catch { $done = $true }
+        if ($done) { try { $w.c.Close() } catch {}; $G.WebConns.Remove($w) }
+    }
+    return $did
+}
+
+function Open-Browser([string]$url) {
+    if ($IsMacOS) { try { & open $url; return } catch {} }
+    try { Start-Process $url -ErrorAction Stop; return } catch {}
+    try { (New-Object -ComObject Shell.Application).ShellExecute($url) } catch {}
+}
+
+$WEB_HTML = @'
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LanChat</title>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: "Segoe UI", Arial, sans-serif; font-size: 14px; color: #1f2328; background: #f6f8fa; }
+.hidden { display: none !important; }
+button { font: inherit; padding: 5px 10px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; cursor: pointer; }
+button:hover { background: #f3f4f6; }
+button.primary { background: #1f883d; color: #fff; border-color: #1a7f37; }
+button[disabled] { opacity: .5; cursor: default; }
+input[type=text], input[type=password] { font: inherit; padding: 6px 8px; border: 1px solid #d0d7de; border-radius: 6px; }
+#setup { max-width: 380px; margin: 60px auto; background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 24px; }
+#setup h1 { margin: 0 0 4px; font-size: 22px; }
+#setup label { display: block; margin-top: 14px; font-weight: 600; }
+#setup input[type=text], #setup input[type=password] { width: 100%; margin-top: 4px; }
+#setup .hint { color: #59636e; font-size: 12px; }
+.err { color: #cf222e; margin-top: 12px; }
+#side { position: absolute; left: 0; top: 0; bottom: 0; width: 280px; background: #fff; border-right: 1px solid #d0d7de; overflow-y: auto; padding: 12px; }
+#side h3 { font-size: 12px; text-transform: uppercase; color: #59636e; margin: 16px 0 6px; }
+#me { font-weight: 600; }
+#ips { color: #59636e; font-size: 12px; }
+.item { padding: 6px 8px; border-radius: 6px; margin-bottom: 2px; }
+.peer label { cursor: pointer; display: block; }
+.peer .st { color: #59636e; font-size: 12px; margin-left: 22px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: #bf8700; margin-right: 4px; }
+.dot.on { background: #1a7f37; }
+.chat { cursor: pointer; }
+.chat:hover { background: #f3f4f6; }
+.chat.cur { background: #ddf4ff; }
+.chat .sub { color: #59636e; font-size: 12px; }
+.badge { float: right; background: #0969da; color: #fff; border-radius: 10px; padding: 0 7px; font-size: 12px; }
+.empty { color: #59636e; font-size: 12px; padding: 4px 8px; }
+.btns { margin-top: 6px; }
+.btns button { margin: 0 4px 4px 0; }
+#connRow input { width: 150px; }
+#main { position: absolute; left: 280px; right: 0; top: 0; bottom: 0; }
+#head { position: absolute; left: 0; right: 0; top: 0; height: 52px; padding: 8px 170px 8px 14px; background: #fff; border-bottom: 1px solid #d0d7de; }
+#title { font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; }
+#members { color: #59636e; font-size: 12px; white-space: nowrap; overflow: hidden; }
+#headBtns { position: absolute; right: 12px; top: 12px; }
+#msgs { position: absolute; left: 0; right: 0; top: 52px; bottom: 166px; overflow-y: auto; padding: 12px 14px; }
+.msg { margin: 0 0 8px; max-width: 75%; clear: both; }
+.msg .b { display: inline-block; background: #fff; border: 1px solid #d0d7de; border-radius: 10px; padding: 6px 10px; white-space: pre-wrap; word-wrap: break-word; }
+.msg.me { float: right; text-align: right; }
+.msg.me .b { background: #dafbe1; border-color: #aceebb; text-align: left; }
+.msg .who { font-size: 12px; color: #59636e; margin-bottom: 2px; }
+.clr { clear: both; }
+#notices { position: absolute; left: 0; right: 0; bottom: 52px; height: 114px; overflow-y: auto; padding: 6px 14px; background: #f0f2f4; border-top: 1px solid #d0d7de; font-family: Consolas, Menlo, monospace; font-size: 12px; color: #424a53; white-space: pre-wrap; }
+#bar { position: absolute; left: 0; right: 0; bottom: 0; height: 52px; padding: 10px 14px; background: #fff; border-top: 1px solid #d0d7de; }
+#text { position: absolute; left: 14px; right: 90px; top: 10px; }
+#sendBtn { position: absolute; right: 14px; top: 10px; width: 68px; }
+@media (max-width: 760px) {
+  #side { width: 200px; padding: 8px; }
+  #main { left: 200px; }
+  #head { padding-right: 8px; height: 84px; }
+  #headBtns { position: static; margin-top: 4px; }
+  #msgs { top: 84px; }
+  #connRow input { width: 100px; }
+}
+#gone { max-width: 420px; margin: 80px auto; text-align: center; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="setup" class="hidden">
+  <h1>LanChat</h1>
+  <div class="hint">Private peer-to-peer chat on your local network.</div>
+  <label for="nameIn">Username</label>
+  <input type="text" id="nameIn" maxlength="32">
+  <label for="passIn">Shared passphrase</label>
+  <input type="password" id="passIn">
+  <div class="hint">Everyone who wants to chat must use the same passphrase.</div>
+  <div id="resetRow" class="hidden" style="margin-top:12px"><label style="font-weight:normal"><input type="checkbox" id="resetIn"> Start a new empty history (the old one is kept as history.dat.bak)</label></div>
+  <div id="setupErr" class="err"></div>
+  <div style="margin-top:16px"><button class="primary" id="goBtn">Start</button> <span id="setupWait" class="hint"></span></div>
+</div>
+
+<div id="app" class="hidden">
+  <div id="side">
+    <div id="me"></div>
+    <div id="ips"></div>
+    <h3>Devices on this network</h3>
+    <div id="peers"></div>
+    <div class="btns">
+      <button class="primary" id="startBtn" disabled>Start chat</button>
+      <button id="addBtn" disabled>Add to this chat</button>
+    </div>
+    <div id="connRow" class="btns"><input type="text" id="connIn" placeholder="IP (if not found)"> <button id="connBtn">Connect</button></div>
+    <h3>Chats</h3>
+    <div id="chats"></div>
+    <h3>&nbsp;</h3>
+    <button id="helpBtn">Commands</button>
+    <button id="quitBtn">Quit LanChat</button>
+  </div>
+  <div id="main">
+    <div id="head">
+      <div id="title">No chat open</div>
+      <div id="members">Tick devices on the left and press Start chat, or pick a chat.</div>
+      <div id="headBtns"><button id="renBtn" disabled>Rename</button> <button id="leaveBtn" disabled>Leave</button></div>
+    </div>
+    <div id="msgs"></div>
+    <div id="notices"></div>
+    <div id="bar"><input type="text" id="text" placeholder="Type a message (or a /command) and press Enter"><button class="primary" id="sendBtn">Send</button></div>
+  </div>
+</div>
+
+<div id="gone" class="hidden">LanChat has stopped. You can close this window.<br><br><span class="hint">Your history is saved.</span></div>
+
+<script>
+(function () {
+  var TOKEN = '__TOKEN__';
+  var seq = 0, ver = '', inflight = false, again = false, fails = 0, stopped = false;
+  var selected = {}, lastPeers = '', lastChats = '', curChat = '', chatsById = {}, setupShown = false;
+
+  function $(id) { return document.getElementById(id); }
+  function show(id, on) { var e = $(id); if (on) { e.className = e.className.replace(/\s*hidden/g, ''); } else if (e.className.indexOf('hidden') < 0) { e.className += ' hidden'; } }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function on(el, ev, fn) { if (el.addEventListener) { el.addEventListener(ev, fn, false); } else { el.attachEvent('on' + ev, fn); } }
+
+  function req(method, url, body, cb, sync) {
+    var x = new XMLHttpRequest();
+    x.open(method, url + (url.indexOf('?') < 0 ? '?' : '&') + '_=' + new Date().getTime(), !sync);
+    x.setRequestHeader('X-Token', TOKEN);
+    if (body !== null) { x.setRequestHeader('Content-Type', 'text/plain; charset=utf-8'); }
+    if (!sync) {
+      x.onreadystatechange = function () { if (x.readyState === 4) { cb(x.status, x.responseText); } };
+    }
+    try { x.send(body); } catch (e) { if (!sync) { cb(0, ''); } return; }
+    if (sync && cb) { cb(x.status, x.responseText); }
+  }
+
+  function stop() {
+    stopped = true;
+    show('app', false); show('setup', false); show('gone', true);
+  }
+
+  function poll() {
+    if (stopped) { return; }
+    if (inflight) { again = true; return; }
+    inflight = true;
+    req('GET', '/api/state?seq=' + seq + '&ver=' + encodeURIComponent(ver), null, function (st, txt) {
+      inflight = false;
+      if (st !== 200) {
+        fails++;
+        if (fails >= 4) { stop(); return; }
+      } else {
+        fails = 0;
+        try { render(JSON.parse(txt)); } catch (e) {}
+      }
+      if (again) { again = false; poll(); }
+    });
+  }
+
+  var outbox = [], sending = false;
+  function send(line) {
+    outbox.push(line);
+    if (!sending) { flush(); }
+  }
+  function flush() {
+    if (!outbox.length) { sending = false; poll(); return; }
+    sending = true;
+    req('POST', '/api/input', outbox.shift(), function () { flush(); });
+  }
+
+  function render(s) {
+    if (s.setup) {
+      show('app', false); show('setup', true);
+      if (!setupShown) {
+        setupShown = true;
+        $('nameIn').value = s.name || '';
+        (s.name ? $('passIn') : $('nameIn')).focus();
+      }
+      return;
+    }
+    show('setup', false); show('app', true);
+    $('me').innerHTML = esc(s.me);
+    $('ips').innerHTML = 'Your IP: ' + esc(s.ips.join(', '));
+
+    var pj = JSON.stringify(s.peers);
+    if (pj !== lastPeers) {
+      lastPeers = pj;
+      var h = '', alive = {};
+      for (var i = 0; i < s.peers.length; i++) {
+        var p = s.peers[i];
+        alive[p.id] = 1;
+        h += '<div class="item peer"><label><input type="checkbox" data-id="' + esc(p.id) + '"' + (selected[p.id] ? ' checked' : '') + '> ' +
+          '<span class="dot' + (p.ok ? ' on' : '') + '"></span>' + esc(p.name) + '</label><div class="st">' + esc(p.status) + '</div></div>';
+      }
+      for (var k in selected) { if (!alive[k]) { delete selected[k]; } }
+      $('peers').innerHTML = h || '<div class="empty">Searching... (other devices must have LanChat open with the same passphrase)</div>';
+      updateButtons();
+    }
+
+    curChat = s.current;
+    var cj = JSON.stringify(s.chats) + s.current;
+    if (cj !== lastChats) {
+      lastChats = cj;
+      var c, ch = '';
+      chatsById = {};
+      for (var j = 0; j < s.chats.length; j++) {
+        c = s.chats[j];
+        chatsById[c.id] = c;
+        ch += '<div class="item chat' + (c.id === s.current ? ' cur' : '') + '" data-chat="' + esc(c.id) + '">' +
+          (c.unread > 0 && c.id !== s.current ? '<span class="badge">' + c.unread + '</span>' : '') +
+          esc(c.name) + '<div class="sub">' + c.online + ' of ' + c.others + ' online - ' + c.count + ' msgs</div></div>';
+      }
+      $('chats').innerHTML = ch || '<div class="empty">No chats yet.</div>';
+      c = chatsById[s.current];
+      if (c) {
+        $('title').innerHTML = esc(c.name);
+        $('members').innerHTML = 'With: ' + esc(c.members.join(', ')) + ' (' + c.online + ' online)';
+      } else {
+        $('title').innerHTML = 'No chat open';
+        $('members').innerHTML = 'Tick devices on the left and press Start chat, or pick a chat.';
+      }
+      updateButtons();
+    }
+
+    if (s.msgs) {
+      var box = $('msgs');
+      var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30 || ver.split('/')[0] !== s.ver.split('/')[0];
+      var mh = '';
+      for (var m = 0; m < s.msgs.length; m++) {
+        var g = s.msgs[m];
+        mh += '<div class="msg' + (g.me ? ' me' : '') + '"><div class="who">' + esc(g.me ? 'You' : g.name) + ' &middot; ' + esc(g.t) + '</div><div class="b">' + esc(g.text) + '</div></div>';
+      }
+      box.innerHTML = (mh || '<div class="empty">No messages yet - say hi!</div>') + '<div class="clr"></div>';
+      if (atBottom) { box.scrollTop = box.scrollHeight; }
+    } else if (!s.current) {
+      $('msgs').innerHTML = '';
+    }
+    ver = s.ver;
+
+    if (s.log.length) {
+      var n = $('notices');
+      for (var l = 0; l < s.log.length; l++) {
+        var d = document.createElement('div');
+        d.appendChild(document.createTextNode(s.log[l]));
+        n.appendChild(d);
+      }
+      while (n.childNodes.length > 300) { n.removeChild(n.firstChild); }
+      n.scrollTop = n.scrollHeight;
+    }
+    seq = s.seq;
+  }
+
+  function selIds() { var a = []; for (var k in selected) { a.push(k); } return a; }
+  function updateButtons() {
+    var n = selIds().length;
+    $('startBtn').disabled = n === 0;
+    $('addBtn').disabled = n === 0 || !curChat;
+    $('renBtn').disabled = !curChat;
+    $('leaveBtn').disabled = !curChat;
+  }
+
+  function doSetup() {
+    var body = JSON.stringify({ name: $('nameIn').value, pass: $('passIn').value, reset: $('resetIn').checked ? '1' : '0' });
+    $('setupErr').innerHTML = '';
+    $('setupWait').innerHTML = 'Unlocking...';
+    $('goBtn').disabled = true;
+    req('POST', '/api/setup', body, function (st, txt) {
+      $('goBtn').disabled = false;
+      $('setupWait').innerHTML = '';
+      var r = null;
+      try { r = JSON.parse(txt); } catch (e) {}
+      if (!r) { $('setupErr').innerHTML = 'LanChat is not responding.'; return; }
+      if (!r.ok) {
+        $('setupErr').innerHTML = esc(r.error);
+        if (r.canReset) { show('resetRow', true); }
+        return;
+      }
+      $('passIn').value = '';
+      poll();
+    });
+  }
+
+  on($('goBtn'), 'click', doSetup);
+  on($('passIn'), 'keydown', function (e) { if ((e || window.event).keyCode === 13) { doSetup(); } });
+  on($('nameIn'), 'keydown', function (e) { if ((e || window.event).keyCode === 13) { $('passIn').focus(); } });
+
+  on($('peers'), 'click', function (e) {
+    var t = (e || window.event).target || window.event.srcElement;
+    if (t && t.getAttribute && t.getAttribute('data-id')) {
+      if (t.checked) { selected[t.getAttribute('data-id')] = 1; } else { delete selected[t.getAttribute('data-id')]; }
+      updateButtons();
+    }
+  });
+  on($('chats'), 'click', function (e) {
+    var t = (e || window.event).target || window.event.srcElement;
+    while (t && t !== this && !(t.getAttribute && t.getAttribute('data-chat'))) { t = t.parentNode; }
+    if (t && t.getAttribute && t.getAttribute('data-chat')) { send('/open ' + t.getAttribute('data-chat')); $('text').focus(); }
+  });
+  function clearSel() { selected = {}; lastPeers = ''; }
+  on($('startBtn'), 'click', function () { var a = selIds(); if (a.length) { send('/chat ' + a.join(' ')); clearSel(); $('text').focus(); } });
+  on($('addBtn'), 'click', function () { var a = selIds(); if (a.length && curChat) { send('/add ' + a.join(' ')); clearSel(); } });
+  on($('connBtn'), 'click', function () { var v = $('connIn').value.replace(/^\s+|\s+$/g, ''); if (v) { send('/connect ' + v); $('connIn').value = ''; } });
+  on($('renBtn'), 'click', function () {
+    var c = chatsById[curChat];
+    var v = window.prompt('New name for this chat:', c ? c.name : '');
+    if (v) { send('/rename ' + v); }
+  });
+  on($('leaveBtn'), 'click', function () { if (window.confirm('Leave this chat? It will be deleted on this computer.')) { send('/leave'); } });
+  on($('helpBtn'), 'click', function () { send('/help'); });
+  on($('quitBtn'), 'click', function () {
+    if (!window.confirm('Quit LanChat? (others will see you go offline)')) { return; }
+    req('POST', '/api/quit', '', function () { stop(); });
+  });
+  function sendText() {
+    var v = $('text').value;
+    if (v.replace(/\s+/g, '') === '') { return; }
+    $('text').value = '';
+    send(v);
+  }
+  on($('sendBtn'), 'click', sendText);
+  on($('text'), 'keydown', function (e) { if ((e || window.event).keyCode === 13) { sendText(); } });
+
+  // Inside LanChat.hta the page is in a frame: closing the window should stop LanChat too.
+  if (window.parent !== window) {
+    on(window, 'unload', function () { if (!stopped) { try { req('POST', '/api/quit', '', null, true); } catch (e) {} } });
+  }
+
+  poll();
+  setInterval(poll, 800);
+})();
+</script>
+</body>
+</html>
+'@
+
 # ------------------------------------------------------------------ startup
 
 $redirected = $false
@@ -1502,7 +2068,7 @@ try { $redirected = [Console]::IsInputRedirected } catch {}
 if ($ScriptFile) {
     $sp = Expand-UserPath $ScriptFile
     $G.ScriptLines = @([IO.File]::ReadAllLines($sp))
-} elseif ($redirected) {
+} elseif ($redirected -and -not $Web) {
     $G.InStream = [Console]::OpenStandardInput()
 }
 
@@ -1523,6 +2089,28 @@ $G.MyId = Fs $pv 'id'
 if ($G.MyId.Length -ne 32) { $G.MyId = RandHex 16 }
 $savedName = Fs $pv 'name'
 
+$histPath = Join-Path $G.Profile 'history.dat'
+if ($Web) {
+    $G.SavedName = Clean-Name $Name
+    if (-not $G.SavedName) { $G.SavedName = $savedName }
+    $G.HasHistory = [IO.File]::Exists($histPath)
+    Start-Web
+    $url = "http://127.0.0.1:$($G.WebPort)/"
+    Write-Host "LanChat web page: $url"
+    Write-Host 'Keep this window open while you chat (closing it stops LanChat).'
+    if (-not $NoBrowser) { Open-Browser $url }
+    $setupStart = Mono
+    while (-not $G.SetupDone -and -not $G.Quit) {
+        if (-not (Poll-Web)) { Start-Sleep -Milliseconds 30 }
+        if (-not $G.WebSeen -and (Mono) - $setupStart -gt 600000) { Write-Host 'Nobody opened the page - stopping.'; $G.Quit = $true }
+    }
+    if ($G.Quit) {
+        foreach ($w in @($G.WebConns)) { try { $w.c.Close() } catch {} }
+        try { $G.Web.Stop() } catch {}
+        Write-Host 'Bye!'
+        exit 0
+    }
+} else {
 $myName = $Name
 while (-not $myName) {
     if ($savedName) { $p = "Username [$savedName]: " } else { $p = 'Username: ' }
@@ -1530,11 +2118,8 @@ while (-not $myName) {
     if (-not $myName) { $myName = $savedName }
     if (-not $myName -and $G.InEof) { Write-Host 'No username given.'; exit 1 }
 }
-$myName = (-join ($myName.ToCharArray() | Where-Object { -not [char]::IsControl($_) })).Trim()
-if ($myName.Length -gt 32) { $myName = $myName.Substring(0, 32) }
-$G.MyName = $myName
+$G.MyName = Clean-Name $myName
 
-$histPath = Join-Path $G.Profile 'history.dat'
 $envPass = $env:LANCHAT_PASS
 $interactivePrompt = (-not $G.InStream) -and (-not $ScriptFile) -and (-not $envPass)
 while ($true) {
@@ -1549,28 +2134,19 @@ while ($true) {
         Write-Host "Passphrase can't be empty."
         continue
     }
-    Set-Keys (Derive-Key $pass)
-    if ([IO.File]::Exists($histPath)) {
-        $v = $null
-        $pt = Open-Sealed ([IO.File]::ReadAllText($histPath))
-        if ($null -ne $pt) { $v = Parse-Json ($UTF8.GetString($pt)) }
-        if ($null -eq $v) {
-            Write-Host "That passphrase doesn't unlock your saved history."
-            if (-not $interactivePrompt) {
-                Write-Host 'Refusing to overwrite history. Use the right passphrase or a different -ProfileDir.'
-                exit 1
-            }
-            $a = Read-Host -Prompt '(r)etry, or (n)ew empty history (old file kept as history.dat.bak)? [r]'
-            if ($a -ieq 'n') {
-                try { Move-Item -LiteralPath $histPath -Destination "$histPath.bak" -Force } catch {}
-            } else { continue }
-        } else {
-            $parsed = Store-Parse $v
-            $null = Store-Merge $parsed.chats
-            $G.Left = $parsed.left
+    if (-not (Unlock-History $pass)) {
+        Write-Host "That passphrase doesn't unlock your saved history."
+        if (-not $interactivePrompt) {
+            Write-Host 'Refusing to overwrite history. Use the right passphrase or a different -ProfileDir.'
+            exit 1
         }
+        $a = Read-Host -Prompt '(r)etry, or (n)ew empty history (old file kept as history.dat.bak)? [r]'
+        if ($a -ieq 'n') {
+            try { Move-Item -LiteralPath $histPath -Destination "$histPath.bak" -Force } catch {}
+        } else { continue }
     }
     break
+}
 }
 try { [IO.File]::WriteAllText($pfile, '{"id":' + (JStr $G.MyId) + ',"name":' + (JStr $G.MyName) + '}', $UTF8) } catch {}
 
@@ -1602,7 +2178,7 @@ if (-not $NoListen) {
     if ($G.TcpPort -eq 0) { Write-Host "Warning: couldn't listen on TCP; will only make outgoing connections." }
 }
 
-$G.Tty = (-not $G.InStream) -and (-not $ScriptFile)
+$G.Tty = (-not $G.InStream) -and (-not $ScriptFile) -and (-not $Web)
 $oldCtrlC = $false
 $oldOutEnc = $null
 if ($G.Tty) {
@@ -1627,6 +2203,10 @@ try {
         if (Poll-Accept) { $busy = $true }
         if (Poll-Dials) { $busy = $true }
         if (Poll-Conns) { $busy = $true }
+        if ($G.WebOn) {
+            if (Poll-Web) { $busy = $true }
+            if ($G.WebSeen -and (Mono) - $G.WebLastPoll -gt 180000) { Out-Line 'The LanChat page was closed - stopping.'; $G.Quit = $true }
+        }
         if ($G.Tty) { if (Poll-Keys) { $busy = $true } }
         elseif ($ScriptFile) { if (Poll-Script) { $busy = $true } }
         elseif ($G.InStream) {
@@ -1649,5 +2229,10 @@ try {
         try { if ($oldOutEnc) { [Console]::OutputEncoding = $oldOutEnc } } catch {}
     }
     $G.Tty = $false
+    if ($G.WebOn) {
+        foreach ($w in @($G.WebConns)) { try { $w.c.Close() } catch {} }
+        try { $G.Web.Stop() } catch {}
+        $G.WebOn = $false
+    }
     Out-Line 'History saved. Bye!'
 }

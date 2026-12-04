@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>LanChat</title>
+<hta:application id="lanchatApp" applicationname="LanChat" border="thick" scroll="no" singleinstance="yes" windowstate="normal" contextmenu="yes" selection="yes">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; font-family: "Segoe UI", Arial, sans-serif; background: #f6f8fa; }
+iframe { border: 0; width: 100%; height: 100%; display: block; }
+#msg { padding: 30px; font-size: 15px; line-height: 1.5; }
+code { background: #eaeef2; padding: 1px 4px; }
+</style>
+<script type="text/javascript">
+// LanChat.hta - double-click to run LanChat in a window (no console needed).
+// It starts chat.ps1 (from the same folder) hidden in web mode and shows its page.
+var port = 47880 + Math.floor(Math.random() * 100);
+var tries = 0;
+
+function scriptFolder() {
+  var p = location.pathname;
+  try { p = decodeURIComponent(p); } catch (e) { p = unescape(p); }
+  p = p.replace(/\//g, '\\');
+  if (/^\\[A-Za-z]:/.test(p)) { p = p.substring(1); }
+  if (location.host) { p = '\\\\' + location.host + p; }
+  return p.substring(0, p.lastIndexOf('\\') + 1);
+}
+
+function say(html) { document.getElementById('msg').innerHTML = html; }
+
+function start() {
+  try { window.resizeTo(1050, 720); } catch (e) {}
+  var ps = scriptFolder() + 'chat.ps1';
+  var fso = new ActiveXObject('Scripting.FileSystemObject');
+  if (!fso.FileExists(ps)) { say('Cannot find <code>' + ps + '</code>.<br>Keep LanChat.hta in the same folder as chat.ps1.'); return; }
+  var cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "& ([scriptblock]::Create([IO.File]::ReadAllText(\'' +
+    ps.replace(/'/g, "''") + '\'))) -Web -NoBrowser -WebPort ' + port + '"';
+  try {
+    new ActiveXObject('WScript.Shell').Run(cmd, 0, false);
+  } catch (e) {
+    say('Could not start PowerShell (' + e.message + ').<br>Try <code>chat-web.cmd</code> or <code>chat.cmd</code> instead.');
+    return;
+  }
+  setTimeout(waitReady, 700);
+}
+
+function waitReady() {
+  tries++;
+  var ok = false;
+  try {
+    var x = new ActiveXObject('MSXML2.XMLHTTP');
+    x.open('GET', 'http://127.0.0.1:' + port + '/ping?' + new Date().getTime(), false);
+    x.send();
+    ok = (x.status === 200 && x.responseText === 'lanchat');
+  } catch (e) {}
+  if (ok) {
+    document.body.innerHTML = '<iframe src="http://127.0.0.1:' + port + '/" application="no"></iframe>';
+    return;
+  }
+  if (tries > 60) {
+    say('LanChat did not start.<br><br>Run <code>chat-web.cmd</code> from the same folder instead - it shows a console window with any error messages.');
+    return;
+  }
+  setTimeout(waitReady, 500);
+}
+
+window.onload = start;
+</script>
+</head>
+<body>
+<div id="msg">Starting LanChat...</div>
+</body>
+</html>
