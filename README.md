@@ -1,0 +1,112 @@
+# LanChat
+
+Private peer-to-peer terminal chat for a single local network. No server, no install, no admin rights.
+
+- On start it asks for your **username** and a shared **passphrase**, then finds other LanChat devices on the network.
+- `/peers` lists them. `/chat 1 2` opens a private chat with one or more of them. `/add` brings more people into the current chat.
+- Chats are private. Only members see them, and they never appear on any public list.
+- Everything on the wire is encrypted with the passphrase (AES-256-CBC + HMAC-SHA256, PBKDF2 key). Devices with a different passphrase can't see you.
+- If two devices can't connect directly, for example because of a firewall, messages are **relayed** through any device both can reach.
+- **History** is saved encrypted on each device. Every chat member acts as a backup: when someone comes back online, missed messages sync automatically. IP changes don't matter, because each install has a permanent random ID.
+- `/export` and `/import` give you a manual backup file.
+
+The Windows (PowerShell) and macOS (Rust) versions speak the same protocol ([protocol.md](protocol.md)) and can be mixed freely.
+
+## Windows (restricted laptop)
+
+Copy the `windows` folder to the laptop, then double-click `chat.cmd`, or run it from cmd:
+
+```
+chat.cmd
+```
+
+`chat.cmd` runs `chat.ps1` with `-ExecutionPolicy Bypass`, which works without admin rights. If you copied the files from a download or email and get a security warning, run this once in PowerShell:
+
+```
+Unblock-File .\chat.ps1, .\diagnostics.ps1
+```
+
+If Windows Firewall shows a prompt and you have no admin rights, press **Cancel**. LanChat still works by making outgoing connections.
+
+History is stored in `%APPDATA%\LanChat`. If that folder isn't writable, use `chat.cmd -ProfileDir C:\some\writable\folder`.
+
+## macOS
+
+```
+cd macos
+cargo build --release
+./target/release/lanchat
+```
+
+On first run, macOS may ask whether to allow incoming network connections. Choose **Allow**. History is stored in `~/Library/Application Support/LanChat`.
+
+## Commands
+
+| Command | |
+|---|---|
+| `/peers` | list devices on the network (numbered) |
+| `/chat <n\|name> ...` | start a private chat with one or more peers |
+| `/add <n\|name> ...` | add peers to the current chat |
+| `/chats`, `/open <n>` | list your saved chats / switch to one |
+| `/history [n]` | show the last n messages |
+| `/rename <name>` | rename the current chat (for everyone) |
+| `/leave` | leave the current chat |
+| `/close` | deselect the current chat |
+| `/connect <ip[:port]>` | connect manually if discovery is blocked |
+| `/export <file> [plain]` | back up the current chat (encrypted, or readable text) |
+| `/import <file>` | restore chats from an encrypted backup (same passphrase) |
+| `/whoami`, `/quit` | |
+
+Anything else you type is sent to the current chat.
+
+Options (both versions; Windows uses `-Name`-style flags, macOS uses `--name`-style flags):
+- name: skip the username prompt
+- profile dir: use a different history folder
+- port: change the TCP port (default 47801)
+- UDP port: change the discovery port (default 47800)
+- no-listen: outgoing connections only
+- connect: connect to an `ip[:port]` at start
+
+Set the `LANCHAT_PASS` environment variable to skip the passphrase prompt.
+
+## Ports
+
+- UDP 47800: discovery broadcast.
+- TCP 47801: chat connections. If that port is busy, LanChat tries the next ones up to 47820.
+
+All devices must be on the same subnet. Guest Wi-Fi with "client isolation" blocks device-to-device traffic entirely.
+
+## Tests to run on the restricted Windows laptop
+
+Run these in order and note the output. Steps 1 and 2 need only the laptop.
+
+1. **Diagnostics.** In the `windows` folder, run:
+   ```
+   powershell -NoProfile -ExecutionPolicy Bypass -File diagnostics.ps1
+   ```
+   It saves `lanchat-diagnostics.txt`; send me its contents. These lines matter most:
+   - `Language mode` must be `FullLanguage`. If it says `ConstrainedLanguage`, scripts are locked down and LanChat cannot run.
+   - `.NET Framework`
+   - `UDP 47800 bind`, `UDP broadcast loopback` and `TCP 47801 listen`
+   - `Profile folder`
+2. **Start-up check.** Run `chat.cmd`. Enter a name and a passphrase, type `/whoami`, then `/quit`. Check that it starts without red errors and prints "History saved. Bye!".
+3. **Discovery, Mac → Windows.** Start `lanchat` on the Mac. Then on the laptop run:
+   ```
+   powershell -NoProfile -ExecutionPolicy Bypass -File diagnostics.ps1 -Listen -Target <mac-ip>
+   ```
+   Find `<mac-ip>` with `/whoami` on the Mac. This shows whether broadcasts reach the laptop and whether the laptop can open a connection to the Mac.
+4. **Chat.** Run LanChat on both machines with the same passphrase:
+   - Each side should list the other within about 10 seconds.
+   - Start `/chat 1` from the laptop and send messages both ways.
+   - Repeat, starting the chat from the Mac.
+5. **If they don't see each other:** on the laptop, type `/connect <mac-ip>`. If that works, discovery is blocked but direct connections are fine.
+6. **Group and relay.** Do this if you have a third device or a second Mac terminal (`--port 47802 --profile /tmp/x`):
+   - Make a 3-person chat with `/chat 1 2`.
+   - Try `/add`.
+7. **History and sync.**
+   - Close LanChat on the laptop.
+   - Send a few messages from the Mac to that chat.
+   - Reopen LanChat on the laptop. The missed messages should arrive and `/chats` should show them as unread.
+8. **Backup.**
+   - On the laptop, `/open 1`, then `/export backup.dat` (saved in the folder you started from).
+   - Copy the file to the Mac and `/import` it there.

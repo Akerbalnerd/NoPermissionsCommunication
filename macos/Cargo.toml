@@ -1,0 +1,24 @@
+[package]
+name = "lanchat"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aes = "0.8"
+base64 = "0.22"
+cbc = "0.1"
+chrono = "0.4.45"
+cipher = { version = "0.4", features = ["std", "block-padding"] }
+hmac = "0.12"
+if-addrs = "0.15.0"
+pbkdf2 = "0.12"
+rand = "0.8"
+rpassword = "7"
+rustyline = "19.0.0"
+serde_json = "1"
+sha2 = "0.10"
+socket2 = { version = "0.5", features = ["all"] }
+
+[profile.release]
+opt-level = 3
+strip = true
