@@ -1,7 +1,7 @@
 <#
   LanChat diagnostics for restricted Windows machines (no admin needed).
 
-  Run from cmd:        powershell -NoProfile -ExecutionPolicy Bypass -File diagnostics.ps1
+  Run: double-click diagnostics.cmd  (or: powershell -NoProfile -ExecutionPolicy Bypass -File diagnostics.ps1)
   Optional switches:
     -Listen            also wait 60s for LanChat traffic from another device (run LanChat on the Mac meanwhile)
     -Target <ip>       also try a TCP connection to another device running LanChat (e.g. the Mac's IP)
@@ -168,7 +168,9 @@ if ($Listen) {
 if ($udp) { $udp.Close() }
 if ($tcp) { $tcp.Stop() }
 
-$out = Join-Path $PSScriptRoot 'lanchat-diagnostics.txt'
+$here = $PSScriptRoot
+if (-not $here) { $here = (Get-Location).Path }
+$out = Join-Path $here 'lanchat-diagnostics.txt'
 try { [IO.File]::WriteAllLines($out, [string[]]$results) }
 catch { $out = Join-Path $env:TEMP 'lanchat-diagnostics.txt'; [IO.File]::WriteAllLines($out, [string[]]$results) }
 Write-Host "`nSaved to $out" -ForegroundColor Cyan
