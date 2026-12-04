@@ -58,7 +58,7 @@ jobs:
           echo /quit>> %TEMP%\d.txt
           echo.| windows\chat.cmd -Name dan -ProfileDir %TEMP%\pd -NoListen -ScriptFile %TEMP%\d.txt
       - name: Web page mode via chat-web.cmd (scripts still blocked)
-        shell: powershell
+        shell: pwsh
         run: |
           $env:LANCHAT_PASS = ''
           Set-Content "$env:TEMP\e.txt" "!sleep 25`n/chats`n/open 1`nhello web, from erin`n!sleep 6`n/quit" -Encoding ASCII
@@ -94,7 +94,7 @@ jobs:
           if (-not $web.HasExited) { throw 'web mode did not quit' }
       - name: LanChat.hta (mshta) starts and serves the page
         continue-on-error: true
-        shell: powershell
+        shell: pwsh
         run: |
           $env:LANCHAT_PASS = ''
           $p = Start-Process mshta.exe -ArgumentList "`"$PWD\windows\LanChat.hta`"" -PassThru
