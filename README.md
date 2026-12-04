@@ -14,17 +14,18 @@ The Windows (PowerShell) and macOS (Rust) versions speak the same protocol ([pro
 
 ## Windows (restricted laptop)
 
-Copy the `windows` folder to the laptop, then double-click `chat.cmd`, or run it from cmd:
+Download the repo (**Code → Download ZIP** on GitHub), extract it, open the `windows` folder and double-click **`chat.cmd`**.
+
+`chat.cmd` reads `chat.ps1` into memory and runs it. This works even when running script files is blocked by execution policy, including when IT sets that policy (where `-ExecutionPolicy Bypass` is ignored). It needs no admin rights and no `Unblock-File`.
+
+**If double-clicking `.cmd` files is blocked too,** open PowerShell (Start menu → type *PowerShell*), and paste these two lines:
 
 ```
-chat.cmd
+cd "$HOME\Downloads\NoPermissionsCommunication-main\windows"   # adjust to where you extracted it
+& ([scriptblock]::Create((Get-Content .\chat.ps1 -Raw)))
 ```
 
-`chat.cmd` runs `chat.ps1` with `-ExecutionPolicy Bypass`, which works without admin rights. If you copied the files from a download or email and get a security warning, run this once in PowerShell:
-
-```
-Unblock-File .\chat.ps1, .\diagnostics.ps1
-```
+Use the same lines with `diagnostics.ps1` to run the diagnostics. You can add options after it, for example `-Name bob`.
 
 If Windows Firewall shows a prompt and you have no admin rights, press **Cancel**. LanChat still works by making outgoing connections.
 
@@ -80,19 +81,15 @@ All devices must be on the same subnet. Guest Wi-Fi with "client isolation" bloc
 
 Run these in order and note the output. Steps 1 and 2 need only the laptop.
 
-1. **Diagnostics.** In the `windows` folder, run:
-   ```
-   powershell -NoProfile -ExecutionPolicy Bypass -File diagnostics.ps1
-   ```
-   It saves `lanchat-diagnostics.txt`; send me its contents. These lines matter most:
+1. **Diagnostics.** Double-click `diagnostics.cmd`. It saves `lanchat-diagnostics.txt`; send me its contents. These lines matter most:
    - `Language mode` must be `FullLanguage`. If it says `ConstrainedLanguage`, scripts are locked down and LanChat cannot run.
    - `.NET Framework`
    - `UDP 47800 bind`, `UDP broadcast loopback` and `TCP 47801 listen`
    - `Profile folder`
 2. **Start-up check.** Run `chat.cmd`. Enter a name and a passphrase, type `/whoami`, then `/quit`. Check that it starts without red errors and prints "History saved. Bye!".
-3. **Discovery, Mac → Windows.** Start `lanchat` on the Mac. Then on the laptop run:
+3. **Discovery, Mac → Windows.** Start `lanchat` on the Mac. Then on the laptop, in a cmd window in the `windows` folder, run:
    ```
-   powershell -NoProfile -ExecutionPolicy Bypass -File diagnostics.ps1 -Listen -Target <mac-ip>
+   diagnostics.cmd -Listen -Target <mac-ip>
    ```
    Find `<mac-ip>` with `/whoami` on the Mac. This shows whether broadcasts reach the laptop and whether the laptop can open a connection to the Mac.
 4. **Chat.** Run LanChat on both machines with the same passphrase:
@@ -110,3 +107,7 @@ Run these in order and note the output. Steps 1 and 2 need only the laptop.
 8. **Backup.**
    - On the laptop, `/open 1`, then `/export backup.dat` (saved in the folder you started from).
    - Copy the file to the Mac and `/import` it there.
+
+## Tested
+
+`.github/workflows/windows-test.yml` (run manually from the Actions tab) runs the Windows version on real Windows PowerShell 5.1. It blocks scripts with a Group Policy setting first, to check that the launchers still work.
