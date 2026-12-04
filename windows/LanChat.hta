@@ -33,11 +33,11 @@ function start() {
   var fso = new ActiveXObject('Scripting.FileSystemObject');
   if (!fso.FileExists(ps)) { say('Cannot find <code>' + ps + '</code>.<br>Keep LanChat.hta in the same folder as chat.ps1.'); return; }
   var cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "& ([scriptblock]::Create([IO.File]::ReadAllText(\'' +
-    ps.replace(/'/g, "''") + '\'))) -Web -NoBrowser -WebPort ' + port + '"';
+    ps.replace(/'/g, "''") + '\'))) -Web -NoBrowser -ErrorBox -WebPort ' + port + '"';
   try {
     new ActiveXObject('WScript.Shell').Run(cmd, 0, false);
   } catch (e) {
-    say('Could not start PowerShell (' + e.message + ').<br>Try <code>chat-web.cmd</code> or <code>chat.cmd</code> instead.');
+    say('Could not start PowerShell (' + e.message + ').<br>Try double-clicking <code>LanChat.vbs</code> (opens LanChat in your web browser) instead.');
     return;
   }
   setTimeout(waitReady, 700);
@@ -57,7 +57,7 @@ function waitReady() {
     return;
   }
   if (tries > 60) {
-    say('LanChat did not start.<br><br>Run <code>chat-web.cmd</code> from the same folder instead - it shows a console window with any error messages.');
+    say('LanChat did not start.<br><br>Try double-clicking <code>LanChat.vbs</code> in the same folder (opens LanChat in your web browser), or <code>chat-web.cmd</code>.');
     return;
   }
   setTimeout(waitReady, 500);

@@ -20,7 +20,8 @@ param(
     [string]$ScriptFile,
     [switch]$Web,
     [int]$WebPort = 0,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    [switch]$ErrorBox
 )
 
 $ErrorActionPreference = 'Continue'
@@ -1537,6 +1538,22 @@ function Unlock-History([string]$pass) {
     return $true
 }
 
+function Show-ErrorBox([string]$msg) {
+    if (-not $ErrorBox) { return }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $null = [System.Windows.Forms.MessageBox]::Show($msg, 'LanChat', 'OK', 'Error')
+        return
+    } catch {}
+    try { $null = (New-Object -ComObject WScript.Shell).Popup($msg, 0, 'LanChat', 16) } catch {}
+}
+
+function Fail-Start([string]$msg) {
+    Write-Host $msg
+    Show-ErrorBox $msg
+    exit 1
+}
+
 function Start-Web {
     $ports = @(47880..47899)
     if ($WebPort -gt 0) { $ports = @($WebPort) }
@@ -1549,7 +1566,7 @@ function Start-Web {
             break
         } catch {}
     }
-    if ($null -eq $G.Web) { Write-Host "Can't open a local port for the web page (tried $($ports -join ', '))."; exit 1 }
+    if ($null -eq $G.Web) { Fail-Start "Can't open a local port for the web page (tried $($ports -join ', '))." }
     $G.WebToken = RandHex 16
     $G.WebOn = $true
 }
@@ -2063,6 +2080,11 @@ input[type=text], input[type=password] { font: inherit; padding: 6px 8px; border
 
 # ------------------------------------------------------------------ startup
 
+trap {
+    Show-ErrorBox ("LanChat stopped because of an error:" + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + [Environment]::NewLine + $_.InvocationInfo.PositionMessage)
+    break
+}
+
 $redirected = $false
 try { $redirected = [Console]::IsInputRedirected } catch {}
 if ($ScriptFile) {
@@ -2078,8 +2100,7 @@ if ($ProfileDir) { $G.Profile = Expand-UserPath $ProfileDir }
 elseif ($env:APPDATA) { $G.Profile = Join-Path $env:APPDATA 'LanChat' }
 else { $G.Profile = Join-Path $HOME '.lanchat' }
 try { $null = [IO.Directory]::CreateDirectory($G.Profile) } catch {
-    Write-Host "Can't create profile folder $($G.Profile): $($_.Exception.Message)"
-    exit 1
+    Fail-Start "Can't create profile folder $($G.Profile): $($_.Exception.Message)"
 }
 
 $pfile = Join-Path $G.Profile 'profile.json'

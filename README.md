@@ -12,47 +12,32 @@ Private peer-to-peer terminal chat for a single local network. No server, no ins
 
 The Windows (PowerShell) and macOS (Rust) versions speak the same protocol ([protocol.md](protocol.md)) and can be mixed freely.
 
-## Windows (restricted laptop)
+## Windows (restricted laptop): HTML app, no terminal
 
-Download the repo (**Code → Download ZIP** on GitHub), extract it, open the `windows` folder and double-click **`chat.cmd`**.
+Download the repo (**Code → Download ZIP** on GitHub), extract it, open the `windows` folder and double-click **`LanChat.hta`**.
 
-`chat.cmd` reads `chat.ps1` into memory and runs it. This works even when running script files is blocked by execution policy, including when IT sets that policy (where `-ExecutionPolicy Bypass` is ignored). It needs no admin rights and no `Unblock-File`.
+A LanChat window opens: enter a username and the shared passphrase, then:
+- Tick devices under **Devices on this network** and press **Start chat** (tick several for a group chat).
+- Click a chat on the left to open it, and type at the bottom. **Add to this chat**, **Rename** and **Leave** manage the chat.
+- **Quit LanChat** (or closing the window) stops it.
 
-**If double-clicking `.cmd` files is blocked too,** open PowerShell (Start menu → type *PowerShell*), and paste these two lines:
+No terminal or console window is used, and no admin rights are needed.
 
-```
-cd "$HOME\Downloads\NoPermissionsCommunication-main\windows"   # adjust to where you extracted it
-& ([scriptblock]::Create((Get-Content .\chat.ps1 -Raw)))
-```
+**How it works.** A plain `.html` file in a browser can't do this alone, because browsers don't let pages open the network sockets needed to find and connect to other devices. So the HTML app is a front end for a small engine (`chat.ps1`) that `LanChat.hta` starts invisibly in the background. The engine shows the page through a private web server on `127.0.0.1`. Only this computer can reach that server, and every request must carry a random key. The engine reads `chat.ps1` into memory, so it works even when IT blocks script files. The protocol is the same, so the HTML app chats with Mac users.
 
-Use the same lines with `diagnostics.ps1` to run the diagnostics. You can add options after it, for example `-Name bob`.
+**If `LanChat.hta` is blocked** (nothing happens, or a "blocked by your administrator" message), double-click **`LanChat.vbs`** instead. It starts the same engine invisibly and opens LanChat in your normal browser (Edge or Chrome). `chat-web.cmd` does the same thing, with only a brief flash of a window. In the browser, use **Quit LanChat** to stop it. If you just close the tab, it stops by itself after about 3 minutes.
+
+If something goes wrong at start-up, LanChat shows an error dialog. Send me its text.
 
 If Windows Firewall shows a prompt and you have no admin rights, press **Cancel**. LanChat still works by making outgoing connections.
 
-History is stored in `%APPDATA%\LanChat`. If that folder isn't writable, use `chat.cmd -ProfileDir C:\some\writable\folder`.
+History is stored in `%APPDATA%\LanChat`.
 
-### Windows with a window instead of a terminal (HTML page)
+<details><summary>Terminal version (optional)</summary>
 
-A plain `.html` file opened in a browser can't do this on its own: browsers don't let web pages open the network sockets needed to find other devices and connect to them. So the HTML page is a front end for the same PowerShell engine. PowerShell runs a tiny web server on `127.0.0.1` (this computer only, never visible on the network) and the page talks to it. The chat itself and the protocol are unchanged, so the page chats with Windows terminal users and Mac users.
+`chat.cmd` runs the same app as a text chat in a console window, using the commands below.
 
-Two ways to open it, both from the `windows` folder:
-
-- **`LanChat.hta`**: double-click it. It opens its own window (no console, no browser). It uses `mshta.exe`, built into Windows, and the old Internet Explorer engine. Some IT departments block `mshta`; if nothing happens, or you see an error, use the next option.
-- **`chat-web.cmd`**: double-click it. It starts LanChat and opens the chat page in your normal browser (Edge or Chrome). Keep its console window open while chatting; closing it stops LanChat. If the browser doesn't open, copy the `http://127.0.0.1:...` address it prints into the browser.
-
-If `.cmd` files are blocked too, paste these lines into PowerShell:
-
-```
-cd "$HOME\Downloads\NoPermissionsCommunication-main\windows"
-& ([scriptblock]::Create((Get-Content .\chat.ps1 -Raw))) -Web
-```
-
-On the page:
-- Enter your username and the shared passphrase.
-- Tick devices under **Devices on this network** and press **Start chat** (tick several for a group chat).
-- Click a chat on the left to open it, and type at the bottom.
-- The grey box shows status messages. You can type any `/command` there as well.
-- **Quit LanChat** stops it. Closing the browser tab also stops it, after about 3 minutes.
+</details>
 
 ## macOS
 
@@ -102,38 +87,26 @@ All devices must be on the same subnet. Guest Wi-Fi with "client isolation" bloc
 
 ## Tests to run on the restricted Windows laptop
 
-Run these in order and note the output. Steps 1 and 2 need only the laptop.
+Everything is done by double-clicking files in the `windows` folder. No terminal is needed. Note what you see at each step.
 
-1. **Diagnostics.** Double-click `diagnostics.cmd`. It saves `lanchat-diagnostics.txt`; send me its contents. These lines matter most:
-   - `Language mode` must be `FullLanguage`. If it says `ConstrainedLanguage`, scripts are locked down and LanChat cannot run.
-   - `.NET Framework`
-   - `UDP 47800 bind`, `UDP broadcast loopback` and `TCP 47801 listen`
-   - `Profile folder`
-2. **Start-up check.** Run `chat.cmd`. Enter a name and a passphrase, type `/whoami`, then `/quit`. Check that it starts without red errors and prints "History saved. Bye!".
-3. **Discovery, Mac → Windows.** Start `lanchat` on the Mac. Then on the laptop, in a cmd window in the `windows` folder, run:
-   ```
-   diagnostics.cmd -Listen -Target <mac-ip>
-   ```
-   Find `<mac-ip>` with `/whoami` on the Mac. This shows whether broadcasts reach the laptop and whether the laptop can open a connection to the Mac.
-4. **Chat.** Run LanChat on both machines with the same passphrase:
-   - Each side should list the other within about 10 seconds.
-   - Start `/chat 1` from the laptop and send messages both ways.
-   - Repeat, starting the chat from the Mac.
-5. **If they don't see each other:** on the laptop, type `/connect <mac-ip>`. If that works, discovery is blocked but direct connections are fine.
-6. **Group and relay.** Do this if you have a third device or a second Mac terminal (`--port 47802 --profile /tmp/x`):
-   - Make a 3-person chat with `/chat 1 2`.
-   - Try `/add`.
+1. **Start.** Double-click `LanChat.hta`.
+   - Does a LanChat window appear with *Username* and *Passphrase* boxes?
+   - If you see an error message, or nothing happens within 30 seconds, send me exactly what you see. Then try `LanChat.vbs`, which should open LanChat in your browser.
+2. **Sign in.** Enter a name and a passphrase. The grey box should show "Hi <name>! Your IP(s): ...". Send me that line.
+3. **Find the Mac.** Start `lanchat` on the Mac with the same passphrase.
+   - Within about 10 seconds the Mac should appear under **Devices on this network** in the HTML app.
+   - The laptop should appear in the Mac's `/peers`.
+4. **If they don't see each other:** in the app, type the Mac's IP (from `/whoami` on the Mac) in the *IP (if not found)* box under the device list, then press **Connect**. If that works, discovery broadcasts are blocked but direct connections are fine.
+5. **Chat.**
+   - Tick the Mac, press **Start chat**, and send messages both ways. Try emoji and accented letters too.
+   - Then start a chat from the Mac with `/chat 1`. It should appear in the app's chat list.
+6. **Group.** If you have a third device, tick two devices and press **Start chat**, or use **Add to this chat**.
 7. **History and sync.**
-   - Close LanChat on the laptop.
+   - Press **Quit LanChat**.
    - Send a few messages from the Mac to that chat.
-   - Reopen LanChat on the laptop. The missed messages should arrive and `/chats` should show them as unread.
-8. **Backup.**
-   - On the laptop, `/open 1`, then `/export backup.dat` (saved in the folder you started from).
-   - Copy the file to the Mac and `/import` it there.
-9. **HTML page.**
-   - Double-click `LanChat.hta`. Does a LanChat window appear with the username/passphrase form? If it shows an error or nothing happens, tell me what you see.
-   - Then try `chat-web.cmd`. Does the page open in your browser, and can you chat with the Mac from it?
+   - Start `LanChat.hta` again, using the same passphrase. The missed messages should appear, with an unread count on the chat.
+8. **If something fails,** double-click `diagnostics.cmd` (it briefly uses a console window). It saves `lanchat-diagnostics.txt` next to it; send me its contents.
 
 ## Tested
 
-`.github/workflows/windows-test.yml` (run manually from the Actions tab) runs the Windows version on real Windows PowerShell 5.1. It blocks scripts with a Group Policy setting first, to check that the launchers still work.
+`.github/workflows/windows-test.yml` (run manually from the Actions tab) runs the Windows version on real Windows PowerShell 5.1. It blocks scripts with a Group Policy setting first, to check that the launchers still work. It also tests the HTML app's engine (`chat-web.cmd`, hidden) by chatting with a terminal node, and checks that `LanChat.hta` starts it.
