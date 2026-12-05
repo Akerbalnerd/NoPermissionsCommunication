@@ -62,7 +62,7 @@ jobs:
         shell: pwsh
         run: |
           Set-Content "$env:TEMP\e.txt" "!sleep 25`n/chats`n/open 1`nhello web, from erin`n!sleep 6`n/quit" -Encoding ASCII
-          Start-Process cmd -ArgumentList "/c windows\chat-web.cmd -NoBrowser -WebPort 47890 -ProfileDir $env:TEMP\pw -Port 47811" -Wait
+          Start-Process cmd -ArgumentList "/c windows\chat-web.cmd -NoBrowser -WebPort 47890 -ProfileDir $env:TEMP\pw -Port 47811"
           $env:LANCHAT_PASS = 'secret'
           $peer = Start-Process cmd -ArgumentList "/c windows\chat.cmd -Name erin -ProfileDir $env:TEMP\pe -Port 47812 -Connect 127.0.0.1:47811 -ScriptFile $env:TEMP\e.txt" -RedirectStandardOutput "$env:TEMP\e.log" -RedirectStandardError "$env:TEMP\e.err" -PassThru
           $u = 'http://127.0.0.1:47890'
