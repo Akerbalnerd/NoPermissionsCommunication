@@ -1,6 +1,6 @@
 # LanChat wire protocol (v1)
 
-Both clients (`windows/chat.ps1` and `macos/` Rust) implement exactly this spec.
+All clients (`windows/chat.ps1`, `windows-python/LanChat.pyw` and `macos/` Rust) implement exactly this spec.
 
 ## Ports
 - UDP **47800** – discovery (broadcast + unicast replies)

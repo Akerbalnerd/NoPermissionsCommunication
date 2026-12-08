@@ -1,3 +1,4 @@
 macos/target/
 .DS_Store
 lanchat-diagnostics.txt
+__pycache__/

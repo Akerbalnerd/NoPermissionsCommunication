@@ -10,7 +10,7 @@ Private peer-to-peer terminal chat for a single local network. No server, no ins
 - **History** is saved encrypted on each device. Every chat member acts as a backup: when someone comes back online, missed messages sync automatically. IP changes don't matter, because each install has a permanent random ID.
 - `/export` and `/import` give you a manual backup file.
 
-The Windows (PowerShell) and macOS (Rust) versions speak the same protocol ([protocol.md](protocol.md)) and can be mixed freely.
+The Windows (PowerShell), Windows (Python) and macOS (Rust) versions speak the same protocol ([protocol.md](protocol.md)) and can be mixed freely.
 
 ## Windows (restricted laptop): HTML app, no terminal
 
@@ -38,6 +38,24 @@ History is stored in `%APPDATA%\LanChat`.
 `chat.cmd` runs the same app as a text chat in a console window, using the commands below.
 
 </details>
+
+## Windows (restricted laptop): Python version
+
+`windows-python/LanChat.pyw` is a single file that only uses Python's standard library (tkinter for the window, a built-in AES implementation). It needs no pip, no install, no terminal and no admin rights, and it speaks the same protocol as the macOS app.
+
+1. Copy `windows-python/LanChat.pyw` onto the laptop.
+2. Double-click it. A LanChat window opens. `.pyw` files run without a console window.
+3. **If double-clicking does nothing or opens a text editor:** open **IDLE** (it comes with Python and is in the Start menu), use **File → Open** to open `LanChat.pyw`, then press **F5**.
+4. Enter a username and the shared passphrase, then:
+   - Click devices under **Devices on this network**, then press **Start chat**. Select several for a group chat.
+   - Click a chat in the **Chats** list to open it, then type at the bottom and press Enter.
+   - **Add to this chat**, **Rename**, **Leave** and **Export…** manage the current chat. **Import…** restores a backup.
+   - If the Mac isn't found, type its IP (from `/whoami` on the Mac) in **IP (if not found)** and press **Connect**.
+   - You can also type any of the `/commands` below into the message box.
+
+If Windows Firewall asks for permission and you can't approve it, press **Cancel**. LanChat still works by making outgoing connections. If LanChat crashes, it shows the error and saves it to `%APPDATA%\LanChat\lanchat-error.txt`.
+
+History is stored encrypted in `%APPDATA%\LanChat`. `python LanChat.pyw --cli` gives a text version that works like the macOS app.
 
 ## macOS
 
