@@ -39,9 +39,9 @@ History is stored in `%APPDATA%\LanChat`.
 
 </details>
 
-## Windows (restricted laptop): Python version
+## Windows (restricted laptop): Python version (recommended)
 
-`windows-python/LanChat.pyw` is a single file that only uses Python's standard library (tkinter for the window, a built-in AES implementation). It needs no pip, no install, no terminal and no admin rights, and it speaks the same protocol as the macOS app.
+Use this version if Group Policy blocks PowerShell, `cmd` or other terminal programs. `windows-python/LanChat.pyw` is a single file that only uses Python's standard library (tkinter for the window, a built-in AES implementation). It needs no pip, no install, no terminal and no admin rights, and it speaks the same protocol as the macOS app. `.pyw` files run with `pythonw.exe`, which is a normal windowed program, not a console.
 
 1. Copy `windows-python/LanChat.pyw` onto the laptop.
 2. Double-click it. A LanChat window opens. `.pyw` files run without a console window.
@@ -53,7 +53,9 @@ History is stored in `%APPDATA%\LanChat`.
    - If the Mac isn't found, type its IP (from `/whoami` on the Mac) in **IP (if not found)** and press **Connect**.
    - You can also type any of the `/commands` below into the message box.
 
-If Windows Firewall asks for permission and you can't approve it, press **Cancel**. LanChat still works by making outgoing connections. If LanChat crashes, it shows the error and saves it to `%APPDATA%\LanChat\lanchat-error.txt`.
+**No firewall prompt.** On Windows, LanChat runs in *outgoing-only* mode by default. It never opens a listening port, so Windows never shows the "Allow access on public and private networks" prompt that needs an administrator password. It finds other devices by sending them HELLO packets and reading their replies, which the firewall always allows, and then it connects out to them. This has one limit: two outgoing-only laptops can't connect to each other directly. They can still chat as long as one device that accepts connections, such as the Mac, is online, because it relays their messages. If you have admin rights, tick **Accept incoming connections** on the sign-in screen, or start it with `--listen`.
+
+If LanChat crashes, it shows the error and saves it to `%APPDATA%\LanChat\lanchat-error.txt`.
 
 History is stored encrypted in `%APPDATA%\LanChat`. `python LanChat.pyw --cli` gives a text version that works like the macOS app.
 

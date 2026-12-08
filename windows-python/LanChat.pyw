@@ -10,7 +10,9 @@ the two can be mixed freely.
 * `--cli` gives a text version with the same /commands as the macOS app.
 
 Options: --name <n> --profile <dir> --port <tcp> --udp-port <udp>
-         --no-listen --connect <ip[:port]> --cli
+         --listen | --no-listen --connect <ip[:port]> --cli
+         On Windows the default is --no-listen (outgoing connections only), which
+         never triggers the "allow access" firewall prompt that needs an admin.
 Env:     LANCHAT_PASS = passphrase (skips the prompt)
 """
 
@@ -581,6 +583,7 @@ class Engine:
         self._seq = itertools.count(1)
         self._bcast = None
         self._bcast_at = 0.0
+        self._last_sweep = -1000.0
         self._save_lock = threading.Lock()
         self._save_pending = None
         self._save_cv = threading.Condition()
@@ -620,12 +623,19 @@ class Engine:
                 u.ioctl(socket.SIO_UDP_CONNRESET, False)
             except (OSError, ValueError):
                 pass
-        try:
-            u.bind(("", self.udp_port))
-        except OSError as e:
-            self.out("Warning: can't use UDP port %d (%s); discovery limited." % (self.udp_port, e))
-            u.bind(("", 0))
         self.udp = u
+        if self.no_listen:
+            # Outgoing-only: never bind a fixed port or listen, so Windows Firewall never
+            # asks for admin permission. The first send auto-binds a random port, and
+            # other devices' unicast replies to our HELLOs come back to it (replies to
+            # our own traffic are allowed through the firewall).
+            self.send_hello(None, True)
+        else:
+            try:
+                u.bind(("", self.udp_port))
+            except OSError as e:
+                self.out("Warning: can't use UDP port %d (%s); discovery limited." % (self.udp_port, e))
+                u.bind(("", 0))
         threading.Thread(target=self._udp_loop, daemon=True).start()
 
         if not self.no_listen:
@@ -715,9 +725,11 @@ class Engine:
 
     def run(self):
         try:
-            listen = ("TCP %d" % self.tcp_port) if self.tcp_port else "outgoing only"
-            self.out("Hi %s! Your IP(s): %s  (%s, discovery UDP %d)" % (
-                self.my_name, ", ".join(local_ips()) or "none found", listen, self.udp_port))
+            if self.tcp_port:
+                mode = "TCP %d, discovery UDP %d" % (self.tcp_port, self.udp_port)
+            else:
+                mode = "outgoing connections only, so no firewall permission is needed"
+            self.out("Hi %s! Your IP(s): %s  (%s)" % (self.my_name, ", ".join(local_ips()) or "none found", mode))
             if not self.gui:
                 self.out("Searching for other devices... Type /help for commands.")
             self.tick()
@@ -805,7 +817,26 @@ class Engine:
             if self._bcast is None or time.monotonic() - self._bcast_at > 30:
                 self._bcast = broadcast_targets(self.udp_port)
                 self._bcast_at = time.monotonic()
-            targets = self._bcast
+            targets = list(self._bcast)
+            if self.no_listen:
+                # We can't hear other devices' broadcasts, only replies to what we send.
+                # Firewalls always let through the reply to a direct (unicast) packet, but
+                # some block replies to broadcasts, so also say HELLO directly to known
+                # devices and, every 15 s, to every address on our /24 subnet(s).
+                extra = {(p.ip, self.udp_port) for p in self.peers.values() if p.ip}
+                extra |= {(s[0][0], self.udp_port) for s in self.statics}
+                now = time.monotonic()
+                if now - self._last_sweep >= 15:
+                    self._last_sweep = now
+                    mine = set(local_ips())
+                    for ip in mine:
+                        a = ip.split(".")
+                        if len(a) == 4:
+                            for h in range(1, 255):
+                                t = "%s.%s.%s.%d" % (a[0], a[1], a[2], h)
+                                if t not in mine:
+                                    extra.add((t, self.udp_port))
+                targets += [t for t in extra if t not in targets]
         for t in targets:
             try:
                 self.udp.sendto(data, t)
@@ -1389,9 +1420,14 @@ class Engine:
         self.dial_peers()
 
     def whoami(self):
-        self.out("You are %s (id %s). IPs: %s. TCP port: %s. UDP port: %d. Profile: %s. AES: %s" % (
+        try:
+            uport = self.udp.getsockname()[1]
+        except OSError:
+            uport = 0
+        self.out("You are %s (id %s). IPs: %s. TCP port: %s. UDP port: %s. Profile: %s. AES: %s" % (
             self.my_name, self.my_id, ", ".join(local_ips()),
-            self.tcp_port if self.tcp_port else "not listening", self.udp_port, self.profile, AES_BACKEND))
+            self.tcp_port if self.tcp_port else "not listening (outgoing only)",
+            uport if self.no_listen else self.udp_port, self.profile, AES_BACKEND))
 
     def export_chat(self, path, plain):
         cur = self.need_current()
@@ -1803,6 +1839,10 @@ def run_gui(args):
     pass_var = tk.StringVar(value=os.environ.get("LANCHAT_PASS", ""))
     pass_entry = ttk.Entry(form, textvariable=pass_var, show="•", width=32, font=base_font)
     pass_entry.grid(row=1, column=1, padx=10, pady=4)
+    listen_var = tk.BooleanVar(value=not args["no_listen"])
+    ttk.Checkbutton(form, variable=listen_var,
+                    text="Accept incoming connections (Windows may ask for an administrator password)"
+                    ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 0))
     login_status = ttk.Label(login, text="", foreground="#b00020", font=base_font)
     start_btn = ttk.Button(login, text="Start")
     start_btn.pack(anchor="w", pady=(16, 6))
@@ -2032,7 +2072,7 @@ def run_gui(args):
         save_profile(profile, my_id, name)
         state["my_id"] = my_id
         e = Engine(my_id, name, keys, store, profile, port=args["port"], udp_port=args["udp_port"],
-                   no_listen=args["no_listen"], gui=True, sink=ui_q.put)
+                   no_listen=not listen_var.get(), gui=True, sink=ui_q.put)
         e.start_network()
         for c in args["connect"]:
             e.connect(c)
@@ -2042,7 +2082,7 @@ def run_gui(args):
         main.pack(fill="both", expand=True)
         status.configure(text="You: %s   ·   IP: %s   ·   %s   ·   history: %s" % (
             name, ", ".join(local_ips()) or "?",
-            ("TCP %d" % e.tcp_port) if e.tcp_port else "outgoing only", profile))
+            ("TCP %d" % e.tcp_port) if e.tcp_port else "outgoing only (no firewall prompt)", profile))
         entry.focus_set()
         root.after(100, poll)
 
@@ -2220,7 +2260,7 @@ def run_cli(args):
 # =====================================================================
 
 def parse_args(argv):
-    a = {"name": None, "profile": None, "port": DEFAULT_TCP, "udp_port": DEFAULT_UDP, "no_listen": False,
+    a = {"name": None, "profile": None, "port": DEFAULT_TCP, "udp_port": DEFAULT_UDP, "no_listen": os.name == "nt",
          "connect": [], "cli": False}
     it = iter(argv)
     for x in it:
@@ -2241,6 +2281,8 @@ def parse_args(argv):
                 pass
         elif x == "--no-listen":
             a["no_listen"] = True
+        elif x == "--listen":
+            a["no_listen"] = False
         elif x == "--connect":
             c = next(it, None)
             if c:
