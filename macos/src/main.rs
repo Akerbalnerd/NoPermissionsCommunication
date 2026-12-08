@@ -75,6 +75,8 @@ struct App {
     seen: HashMap<String, Instant>,
     store: Store,
     current: Option<String>,
+    last_incoming: Option<String>,
+    hinted: Option<String>,
     peer_list: Vec<String>,
     chat_list: Vec<String>,
     dirty: bool,
@@ -695,8 +697,34 @@ impl App {
         format!("[{}] {}: {}", fmt_time(m.ts), who, m.text)
     }
 
+    /// Called for every incoming message, invite or synced batch. Remembers the chat for
+    /// /reply and, if no chat is open, opens this one so that typing replies to it.
+    /// Returns true if the chat is the one open now.
+    fn note_incoming(&mut self, chat_id: &str) -> bool {
+        self.last_incoming = Some(chat_id.to_string());
+        if self.current.is_none() && self.store.chats.contains_key(chat_id) {
+            self.current = Some(chat_id.to_string());
+            self.hinted = None;
+            self.set_prompt();
+            let label = self.chat_label(chat_id);
+            self.out(format!("--- {} --- (opened it for you; type to reply)", label));
+        }
+        self.current.as_deref() == Some(chat_id)
+    }
+
+    /// One reminder per chat that what you type still goes to the open chat.
+    fn hint_other_chat(&mut self, chat_id: &str) {
+        if self.hinted.as_deref() == Some(chat_id) {
+            return;
+        }
+        self.hinted = Some(chat_id.to_string());
+        let cur = self.current.as_deref().map(|c| self.chat_label(c)).unwrap_or_default();
+        let label = self.chat_label(chat_id);
+        self.out(format!("  (you are typing in '{}'; type /r to reply in '{}')", cur, label));
+    }
+
     fn show_new_msg(&mut self, chat_id: &str, m: &Msg) {
-        if self.current.as_deref() == Some(chat_id) {
+        if self.note_incoming(chat_id) {
             let s = self.fmt_msg(m);
             self.out(s);
         } else {
@@ -705,6 +733,7 @@ impl App {
             }
             let s = format!("({}) {}", self.chat_label(chat_id), self.fmt_msg(m));
             self.out(s);
+            self.hint_other_chat(chat_id);
         }
     }
 
@@ -764,15 +793,10 @@ impl App {
         self.store.chats.insert(id.clone(), Chat::new(meta));
         self.dirty = true;
         if announce {
-            self.refresh_chat_list();
-            let idx = self.chat_list.iter().position(|c| *c == id).map(|i| i + 1).unwrap_or(0);
-            self.out(format!(
-                "* {} added you to chat '{}' (with {}). Type /open {} to switch to it.",
-                from_name,
-                label,
-                names.join(", "),
-                idx
-            ));
+            self.out(format!("* {} added you to chat '{}' (with {}).", from_name, label, names.join(", ")));
+            if !self.note_incoming(&id) {
+                self.hint_other_chat(&id);
+            }
         }
         true
     }
@@ -901,7 +925,7 @@ impl App {
         }
         self.dirty = true;
         let label = self.chat_label(&chat_id);
-        if self.current.as_deref() == Some(chat_id.as_str()) {
+        if self.note_incoming(&chat_id) {
             self.out(format!("* synced {} message(s) from {}:", new_msgs.len(), fname));
             for m in &new_msgs {
                 let s = self.fmt_msg(m);
@@ -912,6 +936,7 @@ impl App {
                 c.unread += new_msgs.len();
             }
             self.out(format!("* {} new message(s) in '{}' (synced from {})", new_msgs.len(), label, fname));
+            self.hint_other_chat(&chat_id);
         }
     }
 
@@ -933,6 +958,10 @@ impl App {
                 "add" => self.cmd_add(&rest),
                 "chats" | "c" => self.list_chats(),
                 "open" | "switch" | "o" => self.cmd_open(&rest),
+                "reply" | "r" => match self.last_incoming.clone().filter(|c| self.store.chats.contains_key(c)) {
+                    Some(c) => self.open_chat(&c),
+                    None => self.out("No messages received yet."),
+                },
                 "history" | "h" => self.cmd_history(&rest),
                 "rename" => self.cmd_rename(&rest),
                 "leave" => self.cmd_leave(),
@@ -968,6 +997,7 @@ impl App {
   /add <n|name> ...       add peers to the current chat
   /chats                  list your chats (saved history)
   /open <n>               switch to chat n (shows recent history)
+  /reply  (or /r)         switch to the chat of the last message you received
   /history [n]            show last n messages of current chat
   /rename <name>          rename current chat
   /leave                  leave current chat (deletes it locally)
@@ -1226,6 +1256,7 @@ Anything else you type is sent to the current chat.",
 
     fn open_chat(&mut self, id: &str) {
         self.current = Some(id.to_string());
+        self.hinted = None;
         if let Some(c) = self.store.chats.get_mut(id) {
             c.unread = 0;
         }
@@ -1772,6 +1803,8 @@ fn main() {
         seen: HashMap::new(),
         store,
         current: None,
+        last_incoming: None,
+        hinted: None,
         peer_list: Vec::new(),
         chat_list: Vec::new(),
         dirty: false,

@@ -103,7 +103,7 @@ python3 windows-python/LanChat.pyw
 |---|---|
 | See who's around | Look at **Devices on this network**. Devices show up within about 10 seconds. *"via relay"* means a device is reached through another device. |
 | Start a chat | Click one or more devices (click several for a group), then press **Start chat**. |
-| Open a chat | Click it in the **Chats** list. *"(3 new)"* shows unread messages, and ● means someone in the chat is online. |
+| Open a chat | Click it in the **Chats** list. *"(3 new)"* shows unread messages, and ● means someone in the chat is online. If no chat is open when a message or invite arrives, its chat opens automatically. |
 | Send a message | Type in the box at the bottom and press **Enter**. |
 | Add people | Open the chat, click the devices, then press **Add to this chat**. New members also receive the earlier messages. |
 | Rename or leave a chat | Use **Rename** or **Leave** at the top right. A rename changes it for everyone. |
@@ -129,7 +129,12 @@ A typical session:
 hello everyone!   → sends a message
 /chats            → lists your chats with unread counts
 /open 2           → switches to chat 2
+/r                → jumps to the chat of the last message you received
 ```
+
+**What you type always goes to the chat named in the prompt**, for example `[Alice, Bob] >`.
+- **No chat open:** a message or invite that arrives opens its chat for you, so you can reply straight away.
+- **A different chat open:** LanChat shows `(you are typing in '…'; type /r to reply in '…')`. Type `/r` to switch to the chat the message came from.
 
 ### Commands
 
@@ -140,6 +145,7 @@ hello everyone!   → sends a message
 | `/add <n or name> …` | Add devices to the current chat |
 | `/chats` | List your saved chats |
 | `/open <n or name>` | Switch to a chat and show recent messages |
+| `/reply` or `/r` | Switch to the chat of the last message you received |
 | `/history [n]` | Show the last *n* messages (default 50) |
 | `/rename <name>` | Rename the current chat for everyone |
 | `/leave` | Leave the current chat and remove it from this device |

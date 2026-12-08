@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 pub const COMMANDS: &[&str] = &[
-    "/peers", "/chat", "/add", "/chats", "/open", "/history", "/rename", "/leave", "/close", "/connect",
+    "/peers", "/chat", "/add", "/chats", "/open", "/reply", "/history", "/rename", "/leave", "/close", "/connect",
     "/export", "/import", "/passphrase", "/whoami", "/help", "/quit",
 ];
 

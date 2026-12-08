@@ -568,6 +568,8 @@ class Engine:
         self.statics = []  # [addr, next_try]
         self.seen = {}
         self.current = None
+        self.last_incoming = None
+        self.hinted = None
         self.peer_list = []
         self.chat_list = []
         self.dirty = False
@@ -1125,15 +1127,39 @@ class Engine:
         who = ("%s (you)" % m.name) if m.frm == self.my_id else m.name
         return "[%s] %s: %s" % (fmt_time(m.ts), who, m.text)
 
+    def note_incoming(self, chat_id):
+        """Called for every incoming message, invite or synced batch. Remembers the chat for
+        /reply and, if no chat is open, opens this one so that typing replies to it.
+        Returns True if the chat is the one open now."""
+        self.last_incoming = chat_id
+        if self.current is None and chat_id in self.store.chats:
+            self.current = chat_id
+            self.hinted = None
+            self.store.chats[chat_id].unread = 0
+            self.out_cli("--- %s --- (opened it for you; type to reply)" % self.chat_label(chat_id))
+        return self.current == chat_id
+
+    def hint_other_chat(self, chat_id):
+        """One reminder per chat that what you type still goes to the open chat."""
+        if self.hinted == chat_id:
+            return
+        self.hinted = chat_id
+        if self.gui:
+            self.out("  (click '%s' in Chats to reply there)" % self.chat_label(chat_id))
+        else:
+            self.out("  (you are typing in '%s'; type /r to reply in '%s')" % (
+                self.chat_label(self.current) if self.current else "", self.chat_label(chat_id)))
+
     def show_new_msg(self, chat_id, m):
-        if self.current == chat_id:
+        if self.note_incoming(chat_id):
             self.out_cli(self.fmt_msg(m))
         else:
             c = self.store.chats.get(chat_id)
             if c is not None:
                 c.unread += 1
             self.out("(%s) %s" % (self.chat_label(chat_id), self.fmt_msg(m)))
-            self.sink(("ping", chat_id))
+            self.hint_other_chat(chat_id)
+        self.sink(("ping", chat_id))
 
     def merge_meta(self, meta, from_name, announce):
         """Returns True if the chat exists locally afterwards."""
@@ -1174,14 +1200,10 @@ class Engine:
         self.store.chats[meta.id] = Chat(meta)
         self.dirty = True
         if announce:
-            self.refresh_chat_list()
-            if self.gui:
-                self.out("* %s added you to chat '%s' (with %s)." % (from_name, meta.name, ", ".join(names)))
-                self.sink(("ping", meta.id))
-            else:
-                idx = self.chat_list.index(meta.id) + 1 if meta.id in self.chat_list else 0
-                self.out("* %s added you to chat '%s' (with %s). Type /open %d to switch to it." % (
-                    from_name, meta.name, ", ".join(names), idx))
+            self.out("* %s added you to chat '%s' (with %s)." % (from_name, meta.name, ", ".join(names)))
+            if not self.note_incoming(meta.id):
+                self.hint_other_chat(meta.id)
+            self.sink(("ping", meta.id))
         return True
 
     def on_msg(self, v, frm, fname):
@@ -1270,13 +1292,14 @@ class Engine:
             return
         self.dirty = True
         label = self.chat_label(chat_id)
-        if self.current == chat_id:
+        if self.note_incoming(chat_id):
             self.out_cli("* synced %d message(s) from %s:" % (len(new_msgs), fname))
             for m in new_msgs:
                 self.out_cli(self.fmt_msg(m))
         else:
             c.unread += len(new_msgs)
             self.out("* %d new message(s) in '%s' (synced from %s)" % (len(new_msgs), label, fname))
+            self.hint_other_chat(chat_id)
             self.sink(("ping", chat_id))
 
     # ---------- actions (used by both the GUI and /commands) ----------
@@ -1377,6 +1400,7 @@ class Engine:
         if cid not in self.store.chats:
             return
         self.current = cid
+        self.hinted = None
         self.store.chats[cid].unread = 0
         self.out_cli("--- %s ---" % self.chat_label(cid))
         self.show_history(20)
@@ -1521,6 +1545,11 @@ class Engine:
             self.list_chats()
         elif c in ("open", "switch", "o"):
             self.cmd_open(rest)
+        elif c in ("reply", "r"):
+            if self.last_incoming in self.store.chats:
+                self.open_chat(self.last_incoming)
+            else:
+                self.out("No messages received yet.")
         elif c in ("history", "h"):
             if self.need_current() is not None:
                 try:
@@ -1573,6 +1602,7 @@ class Engine:
             "  /add <n|name> ...       add peers to the current chat\n"
             "  /chats                  list your chats (saved history)\n"
             "  /open <n>               switch to chat n (shows recent history)\n"
+            "  /reply  (or /r)         switch to the chat of the last message you received\n"
             "  /history [n]            show last n messages of current chat\n"
             "  /rename <name>          rename current chat\n"
             "  /leave                  leave current chat (deletes it locally)\n"
