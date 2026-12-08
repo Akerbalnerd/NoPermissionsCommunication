@@ -1466,6 +1466,31 @@ class Engine:
         self.refresh_chat_list()
         self.out("Imported %d new chat(s), %d new message(s)." % (nc, nm))
 
+    def change_passphrase(self, old, new):
+        if not new:
+            self.out("The new passphrase can't be empty.")
+            return
+        if Keys(old).mac != self.keys.mac:
+            self.out("That isn't your current passphrase - nothing changed.")
+            return
+        self.keys = Keys(new)
+        # Links and peers belong to the old passphrase; start discovery again.
+        for cid in list(self.conns):
+            self.close_conn(cid)
+        now = time.monotonic()
+        for p in self.peers.values():
+            p.last_udp = None
+            p.last_roster = None
+            p.reachable = False
+            p.backoff = 5
+            p.next_dial = now
+        self.warned.clear()
+        self.hello_replied.clear()
+        self.last_hello = now - 10
+        self.save(sync=True)
+        self.out("Passphrase changed and history re-encrypted. You will now only see devices that use the "
+                 "new passphrase, so everyone in your group needs to change to it too.")
+
     # ---------- text commands (same as the macOS app) ----------
 
     def on_input(self, line):
@@ -1527,6 +1552,14 @@ class Engine:
                 self.import_file(expand_path(rest))
         elif c == "whoami":
             self.whoami()
+        elif c in ("passphrase", "password"):
+            words = rest.split()
+            if len(words) == 2:
+                self.change_passphrase(words[0], words[1])
+            elif self.gui:
+                self.out("Use the 'Change passphrase…' button to change the passphrase.")
+            else:
+                self.out("Type /passphrase on its own and LanChat will ask for the current and new passphrase.")
         elif c in ("quit", "exit", "q"):
             self.quit = True
         else:
@@ -1547,6 +1580,7 @@ class Engine:
             "  /connect <ip[:port]>    manually connect if discovery is blocked\n"
             "  /export <file> [plain]  back up current chat (encrypted, or plain text)\n"
             "  /import <file>          restore chats from an encrypted backup\n"
+            "  /passphrase             change the shared passphrase (re-encrypts your history)\n"
             "  /whoami                 show your name, id and addresses\n"
             "  /quit                   exit\n"
             "Anything else you type is sent to the current chat.")
@@ -1893,6 +1927,8 @@ def run_gui(args):
     obtns.pack(fill="x", pady=(6, 0))
     import_btn = ttk.Button(obtns, text="Import…")
     import_btn.pack(side="left")
+    pass_btn = ttk.Button(obtns, text="Change passphrase…")
+    pass_btn.pack(side="left", padx=6)
     quit_btn = ttk.Button(obtns, text="Quit LanChat")
     quit_btn.pack(side="right")
 
@@ -2155,6 +2191,21 @@ def run_gui(args):
         if path:
             eng().call(eng().import_file, path)
 
+    def do_change_pass():
+        old = simpledialog.askstring("Change passphrase", "Current passphrase:", show="•", parent=root)
+        if old is None:
+            return
+        new = simpledialog.askstring("Change passphrase",
+                                     "New passphrase.\n\nEveryone you chat with must change to the same new "
+                                     "passphrase, or you won't see each other.", show="•", parent=root)
+        if not new:
+            return
+        again = simpledialog.askstring("Change passphrase", "New passphrase again:", show="•", parent=root)
+        if again != new:
+            messagebox.showerror("Change passphrase", "The new passphrases don't match - nothing changed.")
+            return
+        eng().call(eng().change_passphrase, old, new)
+
     def do_quit():
         if state["closing"]:
             return
@@ -2180,6 +2231,7 @@ def run_gui(args):
     leave_btn.configure(command=do_leave)
     export_btn.configure(command=do_export)
     import_btn.configure(command=do_import)
+    pass_btn.configure(command=do_change_pass)
     quit_btn.configure(command=do_quit)
     root.protocol("WM_DELETE_WINDOW", do_quit)
     if args["name"] and os.environ.get("LANCHAT_PASS"):
@@ -2241,7 +2293,16 @@ def run_cli(args):
     def reader():
         try:
             for line in sys.stdin:
-                e.input(line.rstrip("\r\n"))
+                line = line.rstrip("\r\n")
+                if interactive and line.strip().lower() in ("/passphrase", "/password"):
+                    old = getpass.getpass("Current passphrase: ")
+                    new = getpass.getpass("New passphrase: ")
+                    if getpass.getpass("New passphrase again: ") != new:
+                        print("The new passphrases don't match - nothing changed.")
+                    else:
+                        e.call(e.change_passphrase, old, new)
+                    continue
+                e.input(line)
         except (OSError, ValueError):
             pass
         if interactive:

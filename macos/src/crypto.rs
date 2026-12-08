@@ -27,6 +27,11 @@ impl Keys {
         Keys { enc, mac }
     }
 
+    /// True if both were derived from the same passphrase.
+    pub fn same(&self, other: &Keys) -> bool {
+        self.enc == other.enc && self.mac == other.mac
+    }
+
     pub fn seal(&self, plaintext: &[u8]) -> String {
         let mut iv = [0u8; 16];
         rand::thread_rng().fill_bytes(&mut iv);

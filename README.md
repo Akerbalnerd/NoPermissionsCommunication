@@ -1,132 +1,248 @@
 # LanChat
 
-Private peer-to-peer terminal chat for a single local network. No server, no install, no admin rights.
+LanChat is a private chat app for people on the same local network: the same Wi-Fi or office network. There's no server, no account and no internet connection involved. Devices find each other on the network and talk directly.
 
-- On start it asks for your **username** and a shared **passphrase**, then finds other LanChat devices on the network.
-- `/peers` lists them. `/chat 1 2` opens a private chat with one or more of them. `/add` brings more people into the current chat.
-- Chats are private. Only members see them, and they never appear on any public list.
-- Everything on the wire is encrypted with the passphrase (AES-256-CBC + HMAC-SHA256, PBKDF2 key). Devices with a different passphrase can't see you.
-- If two devices can't connect directly, for example because of a firewall, messages are **relayed** through any device both can reach.
-- **History** is saved encrypted on each device. Every chat member acts as a backup: when someone comes back online, missed messages sync automatically. IP changes don't matter, because each install has a permanent random ID.
-- `/export` and `/import` give you a manual backup file.
+It was built to work on **locked-down computers**, such as school or work laptops where you can't install anything, can't open a terminal and don't have admin rights.
 
-The Windows (PowerShell), Windows (Python) and macOS (Rust) versions speak the same protocol ([protocol.md](protocol.md)) and can be mixed freely.
+- **Private:** everything sent over the network is encrypted with a passphrase your group shares. Devices with a different passphrase can't see you at all.
+- **Group chats:** chat with one person or several. Only the people in a chat ever see it.
+- **Works around firewalls:** if two devices can't connect directly, messages are relayed through a device that both of them can reach.
+- **History that catches up:** chats are saved, encrypted, on each device. When you come back online, messages you missed are synced from the other people in the chat.
 
-## Windows (restricted laptop): HTML app, no terminal
+There are three versions. They all speak the same [protocol](protocol.md), so you can mix them freely in one group:
 
-Download the repo (**Code → Download ZIP** on GitHub), extract it, open the `windows` folder and double-click **`LanChat.hta`**.
+| Version | Use it on | Folder |
+|---|---|---|
+| **Python** (window app) | Windows laptops, including locked-down ones. Also runs on macOS and Linux. | [`windows-python/`](windows-python/) |
+| **Rust** (terminal app) | macOS | [`macos/`](macos/) |
+| PowerShell (HTML or terminal app) | Windows PCs where PowerShell scripts are allowed | [`windows/`](windows/) |
 
-A LanChat window opens: enter a username and the shared passphrase, then:
-- Tick devices under **Devices on this network** and press **Start chat** (tick several for a group chat).
-- Click a chat on the left to open it, and type at the bottom. **Add to this chat**, **Rename** and **Leave** manage the chat.
-- **Quit LanChat** (or closing the window) stops it.
+---
 
-No terminal or console window is used, and no admin rights are needed.
+## 1. Before you start
 
-**How it works.** A plain `.html` file in a browser can't do this alone, because browsers don't let pages open the network sockets needed to find and connect to other devices. So the HTML app is a front end for a small engine (`chat.ps1`) that `LanChat.hta` starts invisibly in the background. The engine shows the page through a private web server on `127.0.0.1`. Only this computer can reach that server, and every request must carry a random key. The engine reads `chat.ps1` into memory, so it works even when IT blocks script files. The protocol is the same, so the HTML app chats with Mac users.
+- **Everyone must be on the same network**, for example the same Wi-Fi.
+- **Agree on a passphrase** with your friends. Everyone types the same one. It's the key that encrypts everything, so pick something that can't be guessed.
+- **Guest Wi-Fi often won't work.** Networks with "client isolation" (common on guest and public Wi-Fi) stop devices from talking to each other, and no app can get around that.
 
-**If `LanChat.hta` is blocked** (nothing happens, or a "blocked by your administrator" message), double-click **`LanChat.vbs`** instead. It starts the same engine invisibly and opens LanChat in your normal browser (Edge or Chrome). `chat-web.cmd` does the same thing, with only a brief flash of a window. In the browser, use **Quit LanChat** to stop it. If you just close the tab, it stops by itself after about 3 minutes.
+---
 
-If something goes wrong at start-up, LanChat shows an error dialog. Send me its text.
+## 2. Set up on Windows (Python version)
 
-If Windows Firewall shows a prompt and you have no admin rights, press **Cancel**. LanChat still works by making outgoing connections.
+This version needs nothing but Python, which most managed Windows laptops already have. It doesn't need pip, an installer, a terminal or admin rights.
 
-History is stored in `%APPDATA%\LanChat`.
+### Get the file
 
-<details><summary>Terminal version (optional)</summary>
+You only need one file: **`windows-python/LanChat.pyw`**.
 
-`chat.cmd` runs the same app as a text chat in a console window, using the commands below.
+- **Easiest:** open [`windows-python/LanChat.pyw`](windows-python/LanChat.pyw) on GitHub and click the **Download raw file** button (the download arrow at the top right of the file view).
+- **Or:** on the repository's main page, click **Code → Download ZIP**, then extract it.
 
-</details>
+Save it somewhere easy to find, such as your Documents folder.
 
-## Windows (restricted laptop): Python version (recommended)
+### Start it
 
-Use this version if Group Policy blocks PowerShell, `cmd` or other terminal programs. `windows-python/LanChat.pyw` is a single file that only uses Python's standard library (tkinter for the window, a built-in AES implementation). It needs no pip, no install, no terminal and no admin rights, and it speaks the same protocol as the macOS app. `.pyw` files run with `pythonw.exe`, which is a normal windowed program, not a console.
+**Option A: open it in IDLE.** This works even on locked-down laptops.
+1. Open the **Start menu** and search for **IDLE**. It's installed with Python, and may be listed as *"IDLE (Python 3.13)"*.
+2. In IDLE, choose **File → Open…** and select `LanChat.pyw`. The code opens in an editor window.
+3. Press **F5**, or choose **Run → Run Module**. The LanChat window opens.
 
-1. Copy `windows-python/LanChat.pyw` onto the laptop.
-2. Double-click it. A LanChat window opens. `.pyw` files run without a console window.
-3. **If double-clicking does nothing or opens a text editor:** open **IDLE** (it comes with Python and is in the Start menu), use **File → Open** to open `LanChat.pyw`, then press **F5**.
-4. Enter a username and the shared passphrase, then:
-   - Click devices under **Devices on this network**, then press **Start chat**. Select several for a group chat.
-   - Click a chat in the **Chats** list to open it, then type at the bottom and press Enter.
-   - **Add to this chat**, **Rename**, **Leave** and **Export…** manage the current chat. **Import…** restores a backup.
-   - If the Mac isn't found, type its IP (from `/whoami` on the Mac) in **IP (if not found)** and press **Connect**.
-   - You can also type any of the `/commands` below into the message box.
+Leave the IDLE windows open while you chat; you can minimise them. Closing IDLE also closes LanChat.
 
-**No firewall prompt.** On Windows, LanChat runs in *outgoing-only* mode by default. It never opens a listening port, so Windows never shows the "Allow access on public and private networks" prompt that needs an administrator password. It finds other devices by sending them HELLO packets and reading their replies, which the firewall always allows, and then it connects out to them. This has one limit: two outgoing-only laptops can't connect to each other directly. They can still chat as long as one device that accepts connections, such as the Mac, is online, because it relays their messages. If you have admin rights, tick **Accept incoming connections** on the sign-in screen, or start it with `--listen`.
+**Option B: double-click `LanChat.pyw`.** On computers that allow it, this opens LanChat directly with no console window. If it does nothing, opens a text editor, or shows a "blocked" message, use IDLE instead.
 
-If LanChat crashes, it shows the error and saves it to `%APPDATA%\LanChat\lanchat-error.txt`.
+### Sign in
 
-History is stored encrypted in `%APPDATA%\LanChat`. `python LanChat.pyw --cli` gives a text version that works like the macOS app.
+Enter a **username**, which is what others will see, and the group's **passphrase**, then press **Start**.
 
-## macOS
+Leave **Accept incoming connections** unticked unless you have admin rights. Section 5 explains why.
 
+---
+
+## 3. Set up on macOS (Rust version)
+
+You need to build it once, using a terminal.
+
+1. Install Rust if you don't have it (see [rustup.rs](https://rustup.rs)):
+
+   ```bash
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   ```
+
+2. Download this repository, then build the app from the `macos` folder:
+
+   ```bash
+   cd macos
+   ```
+
+   ```bash
+   cargo build --release
+   ```
+
+3. Start it:
+
+   ```bash
+   ./target/release/lanchat
+   ```
+
+It asks for a username and the passphrase. The passphrase isn't shown as you type. The first time, macOS may ask whether to allow incoming network connections: choose **Allow**. That lets the Mac relay messages for locked-down laptops.
+
+**Prefer a window?** The Python version also runs on a Mac:
+
+```bash
+python3 windows-python/LanChat.pyw
 ```
-cd macos
-cargo build --release
-./target/release/lanchat
-```
 
-On first run, macOS may ask whether to allow incoming network connections. Choose **Allow**. History is stored in `~/Library/Application Support/LanChat`.
+---
 
-## Commands
+## 4. Using LanChat
 
-| Command | |
+### In the Python window
+
+| To… | Do this |
 |---|---|
-| `/peers` | list devices on the network (numbered) |
-| `/chat <n\|name> ...` | start a private chat with one or more peers |
-| `/add <n\|name> ...` | add peers to the current chat |
-| `/chats`, `/open <n>` | list your saved chats / switch to one |
-| `/history [n]` | show the last n messages |
-| `/rename <name>` | rename the current chat (for everyone) |
-| `/leave` | leave the current chat |
-| `/close` | deselect the current chat |
-| `/connect <ip[:port]>` | connect manually if discovery is blocked |
-| `/export <file> [plain]` | back up the current chat (encrypted, or readable text) |
-| `/import <file>` | restore chats from an encrypted backup (same passphrase) |
-| `/whoami`, `/quit` | |
+| See who's around | Look at **Devices on this network**. Devices show up within about 10 seconds. *"via relay"* means a device is reached through another device. |
+| Start a chat | Click one or more devices (click several for a group), then press **Start chat**. |
+| Open a chat | Click it in the **Chats** list. *"(3 new)"* shows unread messages, and ● means someone in the chat is online. |
+| Send a message | Type in the box at the bottom and press **Enter**. |
+| Add people | Open the chat, click the devices, then press **Add to this chat**. New members also receive the earlier messages. |
+| Rename or leave a chat | Use **Rename** or **Leave** at the top right. A rename changes it for everyone. |
+| Back up a chat | **Export…**. Save as `.lanchat` for an encrypted backup, or `.txt` for readable text. |
+| Restore a backup | **Import…**. You need the passphrase the backup was made with. |
+| Change the passphrase | **Change passphrase…** (see below) |
+| Device not showing up | Type its IP address in **IP (if not found)** and press **Connect**. Find the IP with `/whoami` on that device. |
+| Quit | **Quit LanChat**, or close the window. History is saved automatically. |
 
-Anything else you type is sent to the current chat.
+The **Activity** box shows what's happening: people coming online or going offline, and messages arriving in other chats. You can also type any of the commands below into the message box.
 
-Options (both versions; Windows uses `-Name`-style flags, macOS uses `--name`-style flags):
-- name: skip the username prompt
-- profile dir: use a different history folder
-- port: change the TCP port (default 47801)
-- UDP port: change the discovery port (default 47800)
-- no-listen: outgoing connections only
-- connect: connect to an `ip[:port]` at start
+### In the Mac terminal app
 
-Set the `LANCHAT_PASS` environment variable to skip the passphrase prompt.
+Type commands that start with `/`. Anything else you type is sent to the open chat.
 
-## Ports
+**Press Tab to complete:** command names, device names after `/chat` and `/add`, chat names after `/open`, and file paths after `/export` and `/import`. A grey hint shows the rest of a command as you type.
 
-- UDP 47800: discovery broadcast.
-- TCP 47801: chat connections. If that port is busy, LanChat tries the next ones up to 47820.
+A typical session:
 
-All devices must be on the same subnet. Guest Wi-Fi with "client isolation" blocks device-to-device traffic entirely.
+```text
+/peers            → 1. Alice (connected)   2. Bob (via relay)
+/chat 1 2         → starts a group chat with Alice and Bob
+hello everyone!   → sends a message
+/chats            → lists your chats with unread counts
+/open 2           → switches to chat 2
+```
 
-## Tests to run on the restricted Windows laptop
+### Commands
 
-Everything is done by double-clicking files in the `windows` folder. No terminal is needed. Note what you see at each step.
+| Command | What it does |
+|---|---|
+| `/peers` | List devices on the network, numbered |
+| `/chat <n or name> …` | Start a private chat with one or more devices |
+| `/add <n or name> …` | Add devices to the current chat |
+| `/chats` | List your saved chats |
+| `/open <n or name>` | Switch to a chat and show recent messages |
+| `/history [n]` | Show the last *n* messages (default 50) |
+| `/rename <name>` | Rename the current chat for everyone |
+| `/leave` | Leave the current chat and remove it from this device |
+| `/close` | Close the current chat |
+| `/connect <ip[:port]>` | Connect to a device by IP if it isn't found automatically |
+| `/export <file> [plain]` | Back up the current chat: encrypted, or readable text with `plain` |
+| `/import <file>` | Restore chats from an encrypted backup |
+| `/passphrase` | Change the shared passphrase (Mac and Python versions) |
+| `/whoami` | Show your name, ID, IP addresses and history folder |
+| `/help` | Show the command list |
+| `/quit` | Save and exit |
 
-1. **Start.** Double-click `LanChat.hta`.
-   - Does a LanChat window appear with *Username* and *Passphrase* boxes?
-   - If you see an error message, or nothing happens within 30 seconds, send me exactly what you see. Then try `LanChat.vbs`, which should open LanChat in your browser.
-2. **Sign in.** Enter a name and a passphrase. The grey box should show "Hi <name>! Your IP(s): ...". Send me that line.
-3. **Find the Mac.** Start `lanchat` on the Mac with the same passphrase.
-   - Within about 10 seconds the Mac should appear under **Devices on this network** in the HTML app.
-   - The laptop should appear in the Mac's `/peers`.
-4. **If they don't see each other:** in the app, type the Mac's IP (from `/whoami` on the Mac) in the *IP (if not found)* box under the device list, then press **Connect**. If that works, discovery broadcasts are blocked but direct connections are fine.
-5. **Chat.**
-   - Tick the Mac, press **Start chat**, and send messages both ways. Try emoji and accented letters too.
-   - Then start a chat from the Mac with `/chat 1`. It should appear in the app's chat list.
-6. **Group.** If you have a third device, tick two devices and press **Start chat**, or use **Add to this chat**.
-7. **History and sync.**
-   - Press **Quit LanChat**.
-   - Send a few messages from the Mac to that chat.
-   - Start `LanChat.hta` again, using the same passphrase. The missed messages should appear, with an unread count on the chat.
-8. **If something fails,** double-click `diagnostics.cmd` (it briefly uses a console window). It saves `lanchat-diagnostics.txt` next to it; send me its contents.
+### Changing the passphrase
 
-## Tested
+Use **Change passphrase…** in the Python window, or type `/passphrase` in the Mac app. You'll be asked for the current passphrase, then the new one twice. Your saved history is re-encrypted with the new passphrase straight away.
 
-`.github/workflows/windows-test.yml` (run manually from the Actions tab) runs the Windows version on real Windows PowerShell 5.1. It blocks scripts with a Group Policy setting first, to check that the launchers still work. It also tests the HTML app's engine (`chat-web.cmd`, hidden) by chatting with a terminal node, and checks that `LanChat.hta` starts it.
+Everyone in the group needs to change to the same new passphrase. Until they do, devices with the old passphrase and devices with the new one can't see each other.
+
+---
+
+## 5. How it works
+
+### Finding each other
+
+Every 3 seconds, each device sends a small encrypted "hello" to the whole network (UDP port 47800). Devices with the same passphrase answer, then connect to each other over TCP port 47801. Devices with a different passphrase can't decrypt the hellos, so they ignore them.
+
+### Locked-down laptops and the firewall
+
+Normally Windows asks for an **administrator password** the first time a program wants to accept incoming connections. To avoid that, the Python version on Windows runs in **outgoing-only mode**:
+
+- It never opens a port that waits for connections, so Windows never shows that prompt.
+- It sends its hellos from a temporary port, and other devices reply straight to it. The firewall lets those replies in, because they answer something the laptop sent.
+- It then connects out to the devices that answered. A connection works both ways once it's open, no matter who started it.
+
+**One limit:** two outgoing-only laptops can't connect to each other directly, because neither accepts connections. They can still chat as long as at least one device that accepts connections is online, such as a Mac or a laptop with **Accept incoming connections** ticked. That device relays their messages automatically:
+
+```text
+Laptop A ──connects out──►  Mac  ◄──connects out── Laptop B
+```
+
+### Relaying and catching up
+
+- **Relaying:** if a device has no direct connection to the person a message is for, it passes the message to the devices it is connected to. They forward it on (up to 8 hops), and duplicates are dropped.
+- **Catching up:** every chat member keeps the full history. When two members reconnect, they compare notes and send each other anything that's missing. This is why it helps to include an always-on device, like the Mac, in group chats: it can fill in messages for laptops that were never online at the same time.
+
+### Security
+
+- **Encryption:** AES-256-CBC with HMAC-SHA256. The key is made from the passphrase with PBKDF2 (100,000 rounds).
+- **Who can read what:** messages are protected from anyone without the passphrase. But everyone with the passphrase can technically decrypt anything they relay. The apps only show you chats you're in, but don't treat a chat as secret from the other people in your group.
+- **On your device:** history is stored encrypted with the same passphrase.
+
+---
+
+## 6. Troubleshooting
+
+| Problem | Try this |
+|---|---|
+| Devices don't show up | Check that everyone uses exactly the same passphrase and is on the same network. Then use **Connect** or `/connect <ip>` with the other device's IP. |
+| "Ignoring LanChat device at … (different passphrase?)" | That device uses a different passphrase. Passphrases are case-sensitive. |
+| Two Windows laptops can't reach each other | They're both outgoing-only. Start the Mac app, or any device that accepts connections, and keep it running. |
+| "That passphrase doesn't unlock your saved history" | You typed a different passphrase from last time. Use the old one, or start fresh: the old history is kept as `history.dat.bak`. |
+| Double-clicking `LanChat.pyw` does nothing | Open it in IDLE and press F5 (see section 2). |
+| The Python app crashes | It shows the error and saves it to `%APPDATA%\LanChat\lanchat-error.txt`. Include that text when you report it. |
+| Nothing works at all on a guest or public network | The network probably blocks devices from talking to each other. Use a different network. |
+
+### Where history is stored
+
+- **Windows:** `%APPDATA%\LanChat`
+- **macOS:** `~/Library/Application Support/LanChat`
+- **Linux:** `~/.local/share/lanchat`
+
+Each device has a permanent random ID, so changing IP address doesn't matter.
+
+---
+
+## 7. Advanced options
+
+Both the Mac and Python versions accept these options. The PowerShell version uses `-Name`-style spelling.
+
+| Option | Meaning |
+|---|---|
+| `--name <name>` | Skip the username prompt |
+| `--profile <folder>` | Use a different history folder |
+| `--port <n>` | TCP port (default 47801; if it's busy, the next free one up to 47820 is used) |
+| `--udp-port <n>` | Discovery port (default 47800) |
+| `--no-listen` | Outgoing connections only (the default for the Python version on Windows) |
+| `--listen` | Python only: accept incoming connections, even on Windows |
+| `--connect <ip[:port]>` | Connect to a device at start |
+| `--cli` | Python only: run the text version instead of the window |
+
+Setting the `LANCHAT_PASS` environment variable skips the passphrase prompt.
+
+---
+
+## 8. The PowerShell version
+
+The [`windows/`](windows/) folder has an earlier Windows version written in PowerShell, for PCs where PowerShell is allowed:
+
+- **`LanChat.hta`:** an HTML window app.
+- **`LanChat.vbs`:** opens the same app in your browser if `LanChat.hta` is blocked.
+- **`chat.cmd`:** a terminal version.
+- **`diagnostics.cmd`:** collects network details into `lanchat-diagnostics.txt` when something goes wrong.
+
+It doesn't work where Group Policy blocks PowerShell or terminal programs, and it doesn't have the Python version's no-prompt outgoing-only mode or passphrase changing. Use the Python version on those machines.
+
+`.github/workflows/windows-test.yml` tests the PowerShell version on real Windows PowerShell 5.1. You run it by hand from the Actions tab.

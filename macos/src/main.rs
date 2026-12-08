@@ -1,3 +1,4 @@
+mod complete;
 mod crypto;
 mod store;
 
@@ -31,6 +32,7 @@ enum Event {
     Closed(u64),
     DialFail(SocketAddr),
     Input(String),
+    ChangePass(String, String),
 }
 
 struct Peer {
@@ -79,6 +81,7 @@ struct App {
     last_save: Instant,
     printer: Printer,
     prompt: Arc<Mutex<String>>,
+    names: Arc<Mutex<complete::Names>>,
     started: Instant,
     announced: bool,
     last_hello: Instant,
@@ -487,6 +490,7 @@ impl App {
                 self.dialing.remove(&addr);
             }
             Event::Input(line) => self.on_input(&line),
+            Event::ChangePass(old, new) => self.change_pass(&old, &new),
         }
     }
 
@@ -940,6 +944,14 @@ impl App {
                 "export" => self.cmd_export(&rest),
                 "import" => self.cmd_import(&rest),
                 "whoami" => self.cmd_whoami(),
+                "passphrase" | "password" => {
+                    let p: Vec<&str> = rest.split_whitespace().collect();
+                    if p.len() == 2 {
+                        self.change_pass(p[0], p[1]);
+                    } else {
+                        self.out("Type /passphrase on its own and LanChat will ask for the current and new passphrase.");
+                    }
+                }
                 "quit" | "exit" | "q" => self.quit = true,
                 _ => self.out("Unknown command. Type /help"),
             }
@@ -963,6 +975,7 @@ impl App {
   /connect <ip[:port]>    manually connect if discovery is blocked
   /export <file> [plain]  back up current chat (encrypted, or plain text)
   /import <file>          restore chats from an encrypted backup
+  /passphrase             change the shared passphrase (re-encrypts your history)
   /whoami                 show your name, id and addresses
   /quit                   exit
 Anything else you type is sent to the current chat.",
@@ -1361,6 +1374,37 @@ Anything else you type is sent to the current chat.",
         self.out(format!("Imported {} new chat(s), {} new message(s).", nc, nm));
     }
 
+    fn change_pass(&mut self, old: &str, new: &str) {
+        if new.is_empty() {
+            return self.out("The new passphrase can't be empty.");
+        }
+        if !Keys::derive(old).same(&self.keys) {
+            return self.out("That isn't your current passphrase - nothing changed.");
+        }
+        self.keys = Keys::derive(new);
+        // Links and peers belong to the old passphrase; start discovery again.
+        let ids: Vec<u64> = self.conns.keys().copied().collect();
+        for id in ids {
+            self.close_conn(id);
+        }
+        let now = Instant::now();
+        for p in self.peers.values_mut() {
+            p.last_udp = None;
+            p.last_roster = None;
+            p.reachable = false;
+            p.backoff = 5;
+            p.next_dial = now;
+        }
+        self.warned.clear();
+        self.hello_replied.clear();
+        self.last_hello = now - Duration::from_secs(10);
+        self.save();
+        self.out(
+            "Passphrase changed and history re-encrypted. You will now only see devices that use the \
+             new passphrase, so everyone in your group needs to change to it too.",
+        );
+    }
+
     // ---------- persistence ----------
 
     fn save(&mut self) {
@@ -1403,6 +1447,13 @@ Anything else you type is sent to the current chat.",
             self.save();
         }
         self.seen.retain(|_, t| t.elapsed() < Duration::from_secs(600));
+        {
+            let peers: Vec<String> = self.online_peers().iter().map(|id| self.peers[id].name.clone()).collect();
+            let chats: Vec<String> = self.store.chats.values().map(|c| c.meta.name.clone()).collect();
+            let mut n = self.names.lock().unwrap();
+            n.peers = peers;
+            n.chats = chats;
+        }
         self.hello_replied.retain(|_, t| t.elapsed() < Duration::from_secs(10));
         if !self.announced && self.started.elapsed() >= Duration::from_secs(3) {
             self.announced = true;
@@ -1633,10 +1684,17 @@ fn main() {
     }
 
     let prompt = Arc::new(Mutex::new("> ".to_string()));
+    let names = Arc::new(Mutex::new(complete::Names::default()));
     let printer: Printer;
     if interactive {
         use rustyline::ExternalPrinter;
-        let mut rl = rustyline::DefaultEditor::new().expect("terminal");
+        let config = rustyline::Config::builder()
+            .completion_type(rustyline::CompletionType::List)
+            .auto_add_history(false)
+            .build();
+        let mut rl: rustyline::Editor<complete::LcHelper, rustyline::history::DefaultHistory> =
+            rustyline::Editor::with_config(config).expect("terminal");
+        rl.set_helper(Some(complete::LcHelper::new(names.clone())));
         let mut ext = rl.create_external_printer().expect("printer");
         printer = Box::new(move |s: String| {
             let _ = ext.print(s);
@@ -1650,7 +1708,20 @@ fn main() {
                     // erase the echoed input line; the app prints the formatted message itself
                     print!("\x1b[1A\x1b[2K\r");
                     let _ = std::io::stdout().flush();
-                    if !l.trim().is_empty() {
+                    let lower = l.trim().to_lowercase();
+                    if lower == "/passphrase" || lower == "/password" {
+                        // Ask here, with hidden input, so passphrases never reach history or the screen.
+                        let old = rpassword::prompt_password("Current passphrase: ").unwrap_or_default();
+                        let new = rpassword::prompt_password("New passphrase: ").unwrap_or_default();
+                        let again = rpassword::prompt_password("New passphrase again: ").unwrap_or_default();
+                        if new != again {
+                            println!("The new passphrases don't match - nothing changed.");
+                        } else if tx2.send(Event::ChangePass(old, new)).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    if !l.trim().is_empty() && !lower.starts_with("/passphrase") && !lower.starts_with("/password") {
                         let _ = rl.add_history_entry(l.as_str());
                     }
                     if tx2.send(Event::Input(l)).is_err() {
@@ -1707,6 +1778,7 @@ fn main() {
         last_save: now,
         printer,
         prompt,
+        names,
         started: now,
         announced: false,
         last_hello: now - Duration::from_secs(10),
